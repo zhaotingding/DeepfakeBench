@@ -26,12 +26,15 @@ logger = logging.getLogger(__name__)
 
 
 
-class SeparableConv2d(nn.Module):
+class SeparableConv2d(nn.Module):  # 定义了一个模块，用于实现深度可分离卷积操作。
     def __init__(self, in_channels, out_channels, kernel_size=1, stride=1, padding=0, dilation=1, bias=False):
         super(SeparableConv2d, self).__init__()
 
+        # 深度卷积，对输入feature map的每个通道分别使用一个卷积核，这会在不改变通道数量的情况下对每个输入通道独立执行卷积操作
         self.conv1 = nn.Conv2d(in_channels, in_channels, kernel_size,
                                stride, padding, dilation, groups=in_channels, bias=bias)
+        # Pointwise：Convolution实际为1×1卷积，在DSC中它起两方面的作用。第一个作用是让DSC能够自由改变输出通道的数量；第二个作用是对Depthwise
+        # Convolution输出的feature map进行通道融合。
         self.pointwise = nn.Conv2d(
             in_channels, out_channels, 1, 1, 0, 1, 1, bias=bias)
 
@@ -45,10 +48,10 @@ class Block(nn.Module):
     def __init__(self, in_filters, out_filters, reps, strides=1, start_with_relu=True, grow_first=True):
         super(Block, self).__init__()
 
-        if out_filters != in_filters or strides != 1:
-            self.skip = nn.Conv2d(in_filters, out_filters,
+        if out_filters != in_filters or strides != 1:  # 如果 out_filters 和 in_filters 不相等，或者 strides 不为 1，需要调整跳跃路径的特征图尺寸或通道数
+            self.skip = nn.Conv2d(in_filters, out_filters,  # 使用 1x1 卷积 (nn.Conv2d) 对输入进行降维或升维
                                   1, stride=strides, bias=False)
-            self.skipbn = nn.BatchNorm2d(out_filters)
+            self.skipbn = nn.BatchNorm2d(out_filters)  # 通过批归一化 (BatchNorm2d) 对跳跃路径的输出进行标准化。
         else:
             self.skip = None
 
@@ -56,6 +59,7 @@ class Block(nn.Module):
         rep = []
 
         filters = in_filters
+        # 是否优先增长通道数  如果 grow_first=True，第一层卷积会将输入通道 in_filters 升维为 out_filters
         if grow_first:   # whether the number of filters grows first
             rep.append(self.relu)
             rep.append(SeparableConv2d(in_filters, out_filters,
@@ -63,7 +67,7 @@ class Block(nn.Module):
             rep.append(nn.BatchNorm2d(out_filters))
             filters = out_filters
 
-        for i in range(reps-1):
+        for i in range(reps-1):  # 循环增加深度可分离卷积的层数
             rep.append(self.relu)
             rep.append(SeparableConv2d(filters, filters,
                                        3, stride=1, padding=1, bias=False))
@@ -75,19 +79,19 @@ class Block(nn.Module):
                                        3, stride=1, padding=1, bias=False))
             rep.append(nn.BatchNorm2d(out_filters))
 
-        if not start_with_relu:
+        if not start_with_relu:  # 如果 start_with_relu=False，则从 rep 中移除第一个 ReLU。
             rep = rep[1:]
         else:
             rep[0] = nn.ReLU(inplace=False)
 
-        if strides != 1:
+        if strides != 1:  # 如果 strides > 1，最后添加一个池化层实现降采样
             rep.append(nn.MaxPool2d(3, strides, 1))
-        self.rep = nn.Sequential(*rep)
+        self.rep = nn.Sequential(*rep)  # 最终，rep 被封装为一个 nn.Sequential 对象，用于在前向传播中逐层执行
 
     def forward(self, inp):
         x = self.rep(inp)
 
-        if self.skip is not None:
+        if self.skip is not None:  # 实现了一个残差连接
             skip = self.skip(inp)
             skip = self.skipbn(skip)
         else:
@@ -101,6 +105,7 @@ def add_gaussian_noise(ins, mean=0, stddev=0.2):
     return ins + noise
 
 
+# 这里的装饰器 @BACKBONE.register_module 表示调用 BACKBONE 对象的 register_module 方法，并将接下来的类（Xception）作为参数传入。
 @BACKBONE.register_module(module_name="xception")
 class Xception(nn.Module):
     """

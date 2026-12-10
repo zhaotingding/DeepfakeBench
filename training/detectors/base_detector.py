@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 from typing import Union
 
-class AbstractDetector(nn.Module, metaclass=abc.ABCMeta):
+class AbstractDetector(nn.Module, metaclass=abc.ABCMeta):  # metaclass=abc.ABCMeta 这是 Python 的抽象机制 强制子类实现规定函数
     """
     All deepfake detectors should subclass this class.
     """
@@ -19,7 +19,7 @@ class AbstractDetector(nn.Module, metaclass=abc.ABCMeta):
         load_param:  (False | True | Path(str))
             False Do not read; True Read the default path; Path Read the required path
         """
-        super().__init__()
+        super().__init__()  #初始化父类 相当于调用：nn.Module.__init__()
 
     @abc.abstractmethod
     def features(self, data_dict: dict) -> torch.tensor:

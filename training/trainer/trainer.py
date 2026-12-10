@@ -57,17 +57,18 @@ class Trainer(object):
         self.scheduler = scheduler
         self.swa_model = swa_model
         self.writers = {}  # dict to maintain different tensorboard writers for each dataset and metric
-        self.logger = logger
+        self.logger = logger  #引用training/train.py里创建的 logger对象 这个 logger对象是整个项目的“总日志入口”，它会把日志写入 training.log 文件，也会打印到终端
         self.metric_scoring = metric_scoring
         # maintain the best metric of all epochs
         self.best_metrics_all_time = defaultdict(
             lambda: defaultdict(lambda: float('-inf')
             if self.metric_scoring != 'eer' else float('inf'))
         )
+        # 调用加速方法（将模型移动到 GPU 上）# move model to GPU
         self.speed_up()  # move model to GPU
 
         # get current time
-        self.timenow = time_now
+        self.timenow = time_now  # get current time 由 train.py 已经创建过 这样两边使用完全相同的实验 ID
         # create directory path
         if 'task_target' not in config:
             self.log_dir = os.path.join(
@@ -82,9 +83,9 @@ class Trainer(object):
             )
         os.makedirs(self.log_dir, exist_ok=True)
 
-    def get_writer(self, phase, dataset_key, metric_key):
-        writer_key = f"{phase}-{dataset_key}-{metric_key}"
-        if writer_key not in self.writers:
+    def get_writer(self, phase, dataset_key, metric_key):  #你告诉我： 阶段 + 数据集 + 指标  我给你： 对应的 TensorBoard 写入器
+        writer_key = f"{phase}-{dataset_key}-{metric_key}"  # 例如'test-Celeb-DF-v2-auc'
+        if writer_key not in self.writers:  #这里采用的是懒创建，判断这个 TensorBoard 写入器有没有创建过
             # update directory path
             writer_path = os.path.join(
                 self.log_dir,
@@ -95,26 +96,26 @@ class Trainer(object):
             )
             os.makedirs(writer_path, exist_ok=True)
             # update writers dictionary
-            self.writers[writer_key] = SummaryWriter(writer_path)
+            self.writers[writer_key] = SummaryWriter(writer_path)  #创建真正的 TensorBoard writer 深度学习工程里非常典型的：用字典管理大量对象实例。
         return self.writers[writer_key]
 
 
     def speed_up(self):
-        self.model.to(device)
-        self.model.device = device
+        self.model.to(device)  #真正把模型权重搬到 GPU
+        self.model.device = device  #它只是给 Python 对象增加一个属性，告诉这个模型对象：我的设备在哪里？"但是它不会移动任何参数
         if self.config['ddp'] == True:
-            num_gpus = torch.cuda.device_count()
+            num_gpus = torch.cuda.device_count()  #计数本台机器的GPU数量
             print(f'avai gpus: {num_gpus}')
             # local_rank=[i for i in range(0,num_gpus)]
-            self.model = DDP(self.model, device_ids=[self.config['local_rank']],find_unused_parameters=True, output_device=self.config['local_rank'])
+            self.model = DDP(self.model, device_ids=[self.config['local_rank']],find_unused_parameters=True, output_device=self.config['local_rank'])  # 允许：某一次 forward 中，有些参数没有参与 loss 的计算。就是给模型外面套了一层 DDP 包装器：self.model.module才是原始模型。
             #self.optimizer =  nn.DataParallel(self.optimizer, device_ids=[int(os.environ['LOCAL_RANK'])])
 
-    def setTrain(self):
-        self.model.train()
+    def setTrain(self):  # 真正影响的是例如：Dropout BatchNorm Dropout 每次训练时，随机把一部分神经元这一次的输出强制设为 0。下一次 forward 又重新随机
+        self.model.train()  # 不是立即开始训练。它只是告诉模型：接下来按照训练模式运行。
         self.train = True
 
-    def setEval(self):
-        self.model.eval()
+    def setEval(self):  # BatchNorm： train使用当前 batch 的均值和方差 eval使用训练期间累计的均值和方差
+        self.model.eval()  # 仍然要注意不会自动关闭梯度。关闭梯度需要：torch.no_grad() 后面 inference() 会单独完成这件事。
         self.train = False
 
     def load_ckpt(self, model_path):
@@ -130,7 +131,7 @@ class Trainer(object):
             raise NotImplementedError(
                 "=> no model found at '{}'".format(model_path))
 
-    def save_ckpt(self, phase, dataset_key,ckpt_info=None):
+    def save_ckpt(self, phase, dataset_key,ckpt_info=None):  #checkpoint 保存的是“模型当前学到的参数”
         save_dir = os.path.join(self.log_dir, phase, dataset_key)
         os.makedirs(save_dir, exist_ok=True)
         ckpt_name = f"ckpt_best.pth"
@@ -167,7 +168,7 @@ class Trainer(object):
     def save_data_dict(self, phase, data_dict, dataset_key):
         save_dir = os.path.join(self.log_dir, phase, dataset_key)
         os.makedirs(save_dir, exist_ok=True)
-        file_path = os.path.join(save_dir, f'data_dict_{phase}.pickle')
+        file_path = os.path.join(save_dir, f'data_dict_{phase}.pickle')  #.pickle 是 Python 用来保存序列化后的 Python 对象的一种二进制文件。
         with open(file_path, 'wb') as file:
             pickle.dump(data_dict, file)
         self.logger.info(f"data_dict saved to {file_path}")
@@ -188,8 +189,8 @@ class Trainer(object):
                 if i == 0:
                     pred_first = predictions
                     losses_first = losses
-                self.optimizer.zero_grad()
-                losses['overall'].backward()
+                self.optimizer.zero_grad()  # 清空旧梯度  forward → zero_grad → loss → backward → step
+                losses['overall'].backward()  # 执行后 parameter.grad 里面有梯度 ，但是并没有更新参数
                 if i == 0:
                     self.optimizer.first_step(zero_grad=True)
                 else:
@@ -202,7 +203,7 @@ class Trainer(object):
                 losses = self.model.module.get_losses(data_dict, predictions)
             else:
                 losses = self.model.get_losses(data_dict, predictions)
-            self.optimizer.zero_grad()
+            self.optimizer.zero_grad()  # zero_grad → forward → loss → backward → step 经典 5 步曲
             losses['overall'].backward()
             self.optimizer.step()
 
@@ -212,7 +213,7 @@ class Trainer(object):
 
     def train_epoch(
         self,
-        epoch,
+        epoch,  # 当前的训练轮次
         train_data_loader,
         test_data_loaders=None,
         ):
@@ -226,18 +227,19 @@ class Trainer(object):
 
         #times_per_epoch=4
 
+        # 计算在每个epoch中的测试间隔步数 //是取整除法
         test_step = len(train_data_loader) // times_per_epoch    # test 10 times per epoch
-        step_cnt = epoch * len(train_data_loader)
+        step_cnt = epoch * len(train_data_loader)  # 计算当前epoch开始时的全局训练步数
 
         # save the training data_dict
         data_dict = train_data_loader.dataset.data_dict
         self.save_data_dict('train', data_dict, ','.join(self.config['train_dataset']))
         # define training recorder
-        train_recorder_loss = defaultdict(Recorder)
-        train_recorder_metric = defaultdict(Recorder)
+        train_recorder_loss = defaultdict(Recorder)  # 记录训练损失 模型forward→losses→Recorder.update()→保存整个epoch历史→average()→TensorBoard / log
+        train_recorder_metric = defaultdict(Recorder)  # 记录训练指标
 
         for iteration, data_dict in tqdm(enumerate(train_data_loader),total=len(train_data_loader)):
-            self.setTrain()
+            self.setTrain()  # 设置模型为训练模式
             # more elegant and more scalable way of moving data to GPU
             for key in data_dict.keys():
                 if data_dict[key]!=None and key!='name':
@@ -247,7 +249,7 @@ class Trainer(object):
 
             # update learning rate
 
-            if 'SWA' in self.config and self.config['SWA'] and epoch>self.config['swa_start']:
+            if 'SWA' in self.config and self.config['SWA'] and epoch>self.config['swa_start']:  # 如果使用了 SWA (Stochastic Weight Averaging)，更新平均模型参数
                 self.swa_model.update_parameters(self.model)
 
             # compute training metric for each batch data
@@ -261,7 +263,7 @@ class Trainer(object):
             for name, value in batch_metrics.items():
                 train_recorder_metric[name].update(value)
             ## store loss
-            for name, value in losses.items():
+            for name, value in losses.items():  # 记录损失 关键：使用 .item() 获取标量值，切断计算图 这样 Recorder 保存的只是一个 float，而不是整个计算图
                 train_recorder_loss[name].update(value)
 
             # run tensorboard to visualize the training process
@@ -271,7 +273,7 @@ class Trainer(object):
                 # info for loss
                 loss_str = f"Iter: {step_cnt}    "
                 for k, v in train_recorder_loss.items():
-                    v_avg = v.average()
+                    v_avg = v.average()  # 计算平均值
                     if v_avg == None:
                         loss_str += f"training-loss, {k}: not calculated"
                         continue
@@ -303,7 +305,7 @@ class Trainer(object):
                     recorder.clear()
 
             # run test
-            if (step_cnt+1) % test_step == 0:
+            if (step_cnt+1) % test_step == 0:  # 按照测试间隔进行测试   #从0计数 step_cnt+1
                 if test_data_loaders is not None and (not self.config['ddp'] ):
                     self.logger.info("===> Test start!")
                     test_best_metric = self.test_epoch(
@@ -326,10 +328,10 @@ class Trainer(object):
                     # total_end_time = time.time()
             # total_elapsed_time = total_end_time - total_start_time
             # print("总花费的时间: {:.2f} 秒".format(total_elapsed_time))
-            step_cnt += 1
+            step_cnt += 1  # 更新总的迭代步数，一个BATCH训练完毕，step_cnt就加1
         return test_best_metric
 
-    def get_respect_acc(self, prob, label):
+    def get_respect_acc(self, prob, label):  # prob是模型预测为fake的概率数组，label是真实标签数组：0表示real，1表示fake
         pred = np.where(prob > 0.5, 1, 0)
         judge = (pred == label)
         real_idx = np.where(label == 0)[0]
@@ -339,7 +341,7 @@ class Trainer(object):
 
         return acc_real, acc_fake
 
-    def test_one_dataset(self, data_loader):
+    def test_one_dataset(self, data_loader):  # 这个函数只负责一个测试集，把 DataLoader 人为切开的 batch 边界重新消除
         # define test recorder
         test_recorder_loss = defaultdict(Recorder)
         prediction_lists = []
@@ -359,7 +361,7 @@ class Trainer(object):
             label_lists += list(data_dict['label'].cpu().detach().numpy())
             prediction_lists += list(predictions['prob'].cpu().detach().numpy())
             feature_lists += list(predictions['feat'].cpu().detach().numpy())
-            if type(self.model) is not AveragedModel:
+            if type(self.model) is not AveragedModel:  # 测试阶段仍然loss 测试loss不参与训练，只是作为是否过拟合的一个参考
                 # compute all losses for each batch data
                 if type(self.model) is DDP:
                     losses = self.model.module.get_losses(data_dict, predictions)
@@ -392,7 +394,7 @@ class Trainer(object):
             # info for each dataset
             loss_str = f"dataset: {key}    step: {step}    "
             for k, v in losses_one_dataset_recorder.items():
-                writer = self.get_writer('test', key, k)
+                writer = self.get_writer('test', key, k)  #  阶段 + 数据集 + 指标 对应的 TensorBoard 写入器
                 v_avg = v.average()
                 if v_avg == None:
                     print(f'{k} is not calculated')
@@ -404,7 +406,7 @@ class Trainer(object):
         # tqdm.write(loss_str)
         metric_str = f"dataset: {key}    step: {step}    "
         for k, v in metric_one_dataset.items():
-            if k == 'pred' or k == 'label' or k=='dataset_dict':
+            if k == 'pred' or k == 'label' or k=='dataset_dict':  # 因为这些 pred label dataset_dict不是单个标量。
                 continue
             metric_str += f"testing-metric, {k}: {v}    "
             # tensorboard-2. metric
@@ -418,7 +420,7 @@ class Trainer(object):
         self.logger.info(metric_str)
     def test_epoch(self, epoch, iteration, test_data_loaders, step):
         # set model to eval mode
-        self.setEval()
+        self.setEval()  # 将模型设置为评估模式（关闭Dropout、BatchNorm的train模式行为）
 
         # define test recorder
         losses_all_datasets = {}
@@ -441,12 +443,12 @@ class Trainer(object):
                 if metric_name in avg_metric:
                     avg_metric[metric_name]+=value
             avg_metric['dataset_dict'][key] = metric_one_dataset[self.metric_scoring]
-            if type(self.model) is AveragedModel:
+            if type(self.model) is AveragedModel:  # 判断是否为SWA模型 特殊处理SWA模型（随机权重平均模型只需记录指标，不参与最佳模型保存）
                 metric_str = f"Iter Final for SWA:    "
                 for k, v in metric_one_dataset.items():
                     metric_str += f"testing-metric, {k}: {v}    "
                 self.logger.info(metric_str)
-                continue
+                continue  # 跳过后续模型保存步骤
             self.save_best(epoch,iteration,step,losses_one_dataset_recorder,key,metric_one_dataset)
 
         if len(keys)>0 and self.config.get('save_avg',False):
