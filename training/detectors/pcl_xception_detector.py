@@ -233,9 +233,10 @@ class PCLXceptionDetector(AbstractDetector):
 
 
 if __name__ == '__main__':
-    with open(r'H:\code\DeepfakeBench\training\config\detector\pcl_xception.yaml', 'r') as f:
+    from path_config import project_path
+    with open(project_path('training/config/detector/pcl_xception.yaml'), 'r') as f:
         config = yaml.safe_load(f)
-    with open('./training/config/train_config.yaml', 'r') as f:
+    with open(project_path('training/config/train_config.yaml'), 'r') as f:
         config2 = yaml.safe_load(f)
     config.update(config2)
     if config['manualSeed'] is None:

@@ -128,7 +128,8 @@ def get_nearest_faces(landmark_info, num_neighbors):
     return nearest_faces
 
 # Load the landmark dictionary and obtain the landmark dict
-dataset_folder = "/home/zhiyuanyan/disfin/deepfake_benchmark/preprocessing/dataset_json/"
+from path_config import data_path
+dataset_folder = str(data_path("config/dataset_json")) + os.sep
 landmark_info = get_landmark_dict(dataset_folder)
 
 # Get the nearest faces for each image (in landmark_dict)

@@ -28,10 +28,11 @@ import warnings
 warnings.filterwarnings('ignore')
 
 
+from path_config import load_config, pretrained_path
 from transformers import SegformerImageProcessor, SegformerForSemanticSegmentation
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-image_processor = SegformerImageProcessor.from_pretrained("/Youtu_Pangu_Security_Public/youtu-pangu-public/zhiyuanyan/huggingface/hub/models--jonathandinu--face-parsing/snapshots/a2bf62f39dfd8f8856a3c19be8b0707a8d68abdd")
-face_parser = SegformerForSemanticSegmentation.from_pretrained("/Youtu_Pangu_Security_Public/youtu-pangu-public/zhiyuanyan/huggingface/hub/models--jonathandinu--face-parsing/snapshots/a2bf62f39dfd8f8856a3c19be8b0707a8d68abdd").to(device)
+image_processor = SegformerImageProcessor.from_pretrained(str(pretrained_path('face-parsing')))
+face_parser = SegformerForSemanticSegmentation.from_pretrained(str(pretrained_path('face-parsing'))).to(device)
 
 
 def create_facial_mask(mask, with_neck=False):
@@ -108,13 +109,7 @@ class YZYDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    with open('./training/config/detector/sbi.yaml', 'r') as f:
-        config = yaml.safe_load(f)
-    with open('./training/config/train_config.yaml', 'r') as f:
-        config2 = yaml.safe_load(f)
-    config2['data_manner'] = 'lmdb'
-    config['dataset_json_folder'] = '/Youtu_Pangu_Security_Public/youtu-pangu-public/zhiyuanyan/DeepfakeBenchv2/preprocessing/dataset_json'
-    config.update(config2)
+    config = load_config('training/config/detector/sbi.yaml', 'train')
     train_set = YZYDataset(config=config, mode='train')
     train_data_loader = \
         torch.utils.data.DataLoader(

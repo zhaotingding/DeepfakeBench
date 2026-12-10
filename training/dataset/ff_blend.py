@@ -7,6 +7,7 @@ The code is designed for Face X-ray.
 '''
 
 import os
+from path_config import project_path
 import sys
 import json
 import pickle
@@ -66,14 +67,14 @@ class FFBlendDataset(data.Dataset):
 
         # Check if the dictionary has already been created
         if os.path.exists('training/lib/nearest_face_info.pkl'):
-            with open('training/lib/nearest_face_info.pkl', 'rb') as f:
+            with open(project_path('training/lib/nearest_face_info.pkl'), 'rb') as f:
                 face_info = pickle.load(f)
         else:
             raise ValueError(f"Need to run the dataset/generate_xray_nearest.py before training the face xray.")
         self.face_info = face_info
         # Check if the dictionary has already been created
         if os.path.exists('training/lib/landmark_dict_ffall.pkl'):
-            with open('training/lib/landmark_dict_ffall.pkl', 'rb') as f:
+            with open(project_path('training/lib/landmark_dict_ffall.pkl'), 'rb') as f:
                 landmark_dict = pickle.load(f)
         self.landmark_dict = landmark_dict
         self.imid_list = self.get_training_imglist()

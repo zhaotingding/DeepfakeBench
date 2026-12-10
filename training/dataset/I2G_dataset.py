@@ -5,6 +5,7 @@
 # 3rd party softwares' licenses are noticed at https://github.com/mapooon/SelfBlendedImages/blob/master/LICENSE
 import logging
 import os
+from path_config import project_path
 import pickle
 
 import cv2
@@ -120,12 +121,12 @@ class I2GDataset(DeepfakeAbstractBaseDataset):
 
     def init_nearest(self):
         if os.path.exists('training/lib/nearest_face_info.pkl'):
-            with open('training/lib/nearest_face_info.pkl', 'rb') as f:
+            with open(project_path('training/lib/nearest_face_info.pkl'), 'rb') as f:
                 face_info = pickle.load(f)
         self.face_info = face_info
         # Check if the dictionary has already been created
         if os.path.exists('training/lib/landmark_dict_ffall.pkl'):
-            with open('training/lib/landmark_dict_ffall.pkl', 'rb') as f:
+            with open(project_path('training/lib/landmark_dict_ffall.pkl'), 'rb') as f:
                 landmark_dict = pickle.load(f)
         self.landmark_dict = landmark_dict
 
@@ -374,7 +375,7 @@ if __name__ == '__main__':
     # weights_path = "./ckpts/xception/CDFv2/tb_v1/ov.pth"
     with open(detector_path, 'r') as f:
         config = yaml.safe_load(f)
-    with open('./training/config/train_config.yaml', 'r') as f:
+    with open(project_path('training/config/train_config.yaml'), 'r') as f:
         config2 = yaml.safe_load(f)
     config2['data_manner'] = 'lmdb'
     config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'

@@ -4,7 +4,7 @@ preprocess:
     default: 'FaceForensics++'
   dataset_root_path: # the root path to the dataset
     type: str
-    default: 'F:\'
+    default: 'rgb'
   comp: # the compression level of videos, only in the dataset of FaceForensics++.
     choices: ['raw', 'c23', 'c40']
     default: 'c23'
@@ -24,10 +24,10 @@ rearrange:
     default: 'FaceForensics++'
   dataset_root_path: # the root path to the dataset
     type: str
-    default: ''
+    default: 'rgb'
   output_file_path: # the json path to the dataset
     type: str
-    default: '../preprocessing/dataset_json_v6'
+    default: 'config/dataset_json'
   comp: # the compression level of videos, only in the dataset of FaceForensics++.
     choices: ['raw', 'c23', 'c40']
     default: 'c23'
@@ -43,10 +43,10 @@ to_lmdb:
     default: 'FaceForensics++'
   dataset_root_path: # the root path to the dataset
     type: str
-    default: './datasets_v2'
+    default: 'rgb'
   output_lmdb_dir: # the json path to the dataset
     type: str
-    default: './datasets_lmdbs'
+    default: 'lmdb'
   comp: # the compression level of videos, only in the dataset of FaceForensics++.
     choices: ['raw', 'c23', 'c40']
     default: 'c23'

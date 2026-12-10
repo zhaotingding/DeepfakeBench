@@ -55,6 +55,7 @@ After running this code, it will generates a json file looks like the below stru
 
 
 import os
+import sys
 import glob
 import re
 import cv2
@@ -62,6 +63,9 @@ import json
 import yaml
 import pandas as pd
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
+from path_config import data_path
 
 
 def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, compression_level='c23', perturbation = 'end_to_end'):
@@ -74,6 +78,12 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
         - output_file_path: The path to the output JSON file.
         - compression_level: The compression level of the dataset.
     """
+
+    dataset_root_path = str(Path(dataset_root_path).resolve())
+    Path(output_file_path).mkdir(parents=True, exist_ok=True)
+
+    def index_paths(files):
+        return [Path(path).relative_to(dataset_root_path).as_posix() for path in files]
 
     # Initialize an empty dictionary to store dataset information.
     dataset_dict = {}
@@ -146,7 +156,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                     if video_path.is_dir():
                         video_name = video_path.name
                         mode = video_to_mode[video_name]
-                        frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                        frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                         dataset_dict['FaceForensics++']['FF-real'][mode][compression_level][video_name] = {'label': ff_dict[label], 'frames': frame_paths}
                         
             label = 'DFD_Real'  
@@ -164,7 +174,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                 for video_path in os.scandir(os.path.join(dataset_path, 'original_sequences', 'actors', compression_level, 'frames')):
                     if video_path.is_dir():
                         video_name = video_path.name
-                        frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                        frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                         dataset_dict['FaceForensics++']['DFD_real']['train'][compression_level][video_name] = {'label': ff_dict[label], 'frames': frame_paths}
                         dataset_dict['FaceForensics++']['DFD_real']['test'][compression_level][video_name] = {'label': ff_dict[label], 'frames': frame_paths}
                         dataset_dict['FaceForensics++']['DFD_real']['val'][compression_level][video_name] = {'label': ff_dict[label], 'frames': frame_paths}
@@ -190,12 +200,12 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                             for video_path in os.scandir(os.path.join(dataset_path, 'manipulated_sequences', label, compression_level, 'frames')):
                                 if video_path.is_dir():
                                     video_name = video_path.name
-                                    frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                                    frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                                     if label != 'FaceShifter':
                                         mask_paths = os.path.join(dataset_path, 'manipulated_sequences', label, 'c23','masks', video_name)
                                         # mask is all the same for all compression levels
                                         if os.path.exists(mask_paths):
-                                            mask_frames_paths = [os.path.join(mask_paths, frame.name) for frame in os.scandir(mask_paths)]
+                                            mask_frames_paths = index_paths([os.path.join(mask_paths, frame.name) for frame in os.scandir(mask_paths)])
                                         else:
                                             mask_frames_paths = []
                                         try:
@@ -274,7 +284,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
             for video_path in os.scandir(os.path.join(dataset_path, folder.name, 'frames')):
                 if video_path.is_dir():
                     video_name = video_path.name
-                    frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                    frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                     dataset_dict[dataset_name][label]['train'][video_name] = {'label': label, 'frames': frame_paths}
         
         # Special case for test&val data of Celeb-DF-v1/2
@@ -289,8 +299,8 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                 raise ValueError(f"wrong in processing vidname {dataset_name}: {line}")
             
             vidname = line.split('\n')[0].split('/')[-1].split('.mp4')[0]
-            frame_paths = glob.glob(
-                os.path.join(dataset_root_path, dataset_name, line.split(' ')[1].split('/')[0], 'frames', vidname, '*png'))
+            frame_paths = index_paths(glob.glob(
+                os.path.join(dataset_root_path, dataset_name, line.split(' ')[1].split('/')[0], 'frames', vidname, '*png')))
             dataset_dict[dataset_name][label]['test'][vidname] = {'label': label, 'frames': frame_paths}
             dataset_dict[dataset_name][label]['val'][vidname] = {'label': label, 'frames': frame_paths}
 
@@ -314,7 +324,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
             for video_path in os.scandir(os.path.join(dataset_path, folder.name, 'frames')):
                 if video_path.is_dir():
                     video_name = video_path.name
-                    frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                    frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                     dataset_dict[dataset_name][label]['train'][video_name] = {'label': label, 'frames': frame_paths}
         
         # Special case for test&val data of Celeb-DF-v1/2
@@ -329,8 +339,8 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                 raise ValueError(f"wrong in processing vidname {dataset_name}: {line}")
             
             vidname = line.split('\n')[0].split('/')[-1].split('.mp4')[0]
-            frame_paths = glob.glob(
-                os.path.join(dataset_root_path, dataset_name, line.split(' ')[1].split('/')[0], 'frames', vidname, '*png'))
+            frame_paths = index_paths(glob.glob(
+                os.path.join(dataset_root_path, dataset_name, line.split(' ')[1].split('/')[0], 'frames', vidname, '*png')))
             dataset_dict[dataset_name][label]['test'][vidname] = {'label': label, 'frames': frame_paths}
             dataset_dict[dataset_name][label]['val'][vidname] = {'label': label, 'frames': frame_paths}
 
@@ -349,7 +359,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
             index = dataset.split('/')[0]
             vidname = dataset.split('/')[-1].split(".")[0]
             if Path(os.path.join(dataset_path, index, 'frames', vidname)).exists():
-                frame_paths = glob.glob(os.path.join(dataset_path, index, 'frames', vidname, '*png'))
+                frame_paths = index_paths(glob.glob(os.path.join(dataset_path, index, 'frames', vidname, '*png')))
                 if len(frame_paths) == 0:
                     continue
                 label = dataset_info[dataset]['label']
@@ -384,7 +394,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                     vidname = row['filename'].split('.mp4')[0]
                     label = labels[row['label']]
                     assert label in ['DFDC_Real','DFDC_Fake'], 'Invalid label: {}'.format(label)
-                    frame_paths = glob.glob(os.path.join(dataset_path, folder.name,'frames', vidname, '*png'))
+                    frame_paths = index_paths(glob.glob(os.path.join(dataset_path, folder.name,'frames', vidname, '*png')))
                     if len(frame_paths) == 0:
                         continue
                     dataset_dict[dataset_name][label]['test'][vidname] = {'label': label, 'frames': frame_paths}
@@ -408,7 +418,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                                 label = 'DFDC_Real'
                             else:
                                 label = 'DFDC_Fake'
-                            frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                            frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                             dataset_dict[dataset_name][label]['train'][video_name] = {'label': label, 'frames': frame_paths}
                             dataset_dict[dataset_name][label]['val'][video_name] = {'label': label, 'frames': frame_paths}
 
@@ -441,7 +451,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                 else:
                     raise ValueError(f"wrong in processing vidname {dataset_name}: {line}")
                 label = 'DF_fake'
-                frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                 ## if frame image in frame_paths is not the correct png, skip this frame yxh
                 for frame_path in frame_paths:
                     if cv2.imread(frame_path) is None:
@@ -455,7 +465,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
             video_paths = [os.path.join(actor_path, 'frames', video.name) for video in os.scandir(os.path.join(actor_path, 'frames'))]
             for video_path in video_paths:
                 video_name = video_path.split('/')[-1]
-                frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                 ## if frame image in frame_paths is not the correct png, skip this frame yxh
                 for frame_path in frame_paths:
                     if cv2.imread(frame_path) is None:
@@ -477,7 +487,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                     if video_path.is_dir():
                         video_name = video_path.name
                         label = 'UADFV_Fake'
-                        frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                        frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                         dataset_dict[dataset_name][label]['train'][video_name] = {'label': label, 'frames': frame_paths}
                         dataset_dict[dataset_name][label]['test'][video_name] = {'label': label, 'frames': frame_paths}
                         dataset_dict[dataset_name][label]['val'][video_name] = {'label': label, 'frames': frame_paths}
@@ -486,7 +496,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                     if video_path.is_dir():
                         video_name = video_path.name
                         label = 'UADFV_Real'
-                        frame_paths = [os.path.join(video_path, frame.name) for frame in os.scandir(video_path)]
+                        frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
                         dataset_dict[dataset_name][label]['train'][video_name] = {'label': label, 'frames': frame_paths}
                         dataset_dict[dataset_name][label]['test'][video_name] = {'label': label, 'frames': frame_paths}
                         dataset_dict[dataset_name][label]['val'][video_name] = {'label': label, 'frames': frame_paths}
@@ -500,7 +510,7 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
 
 if __name__ == '__main__':
     # from config.yaml load parameters
-    yaml_path = './config.yaml'
+    yaml_path = Path(__file__).with_name("config.yaml")
     # open the yaml file
     try:
         with open(yaml_path, 'r') as f:
@@ -509,8 +519,8 @@ if __name__ == '__main__':
         print("YAML file parsing error:", e)
 
     dataset_name = config['rearrange']['dataset_name']['default']
-    dataset_root_path = config['rearrange']['dataset_root_path']['default']
-    output_file_path = config['rearrange']['output_file_path']['default']
+    dataset_root_path = data_path(config['rearrange']['dataset_root_path']['default'])
+    output_file_path = data_path(config['rearrange']['output_file_path']['default'])
     comp = config['rearrange']['comp']['default']
     perturbation = config['rearrange']['perturbation']['default']
     # Call the generate_dataset_file function

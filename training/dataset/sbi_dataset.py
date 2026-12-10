@@ -121,7 +121,8 @@ class SBIDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    with open('/data/home/zhiyuanyan/DeepfakeBench/training/config/detector/sbi.yaml', 'r') as f:
+    from path_config import project_path
+    with open(project_path('training/config/detector/sbi.yaml'), 'r') as f:
         config = yaml.safe_load(f)
     train_set = SBIDataset(config=config, mode='train')
     train_data_loader = \

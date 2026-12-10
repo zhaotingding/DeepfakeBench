@@ -634,8 +634,9 @@ class synthesizer(nn.Module):
 
 
 if __name__ == '__main__':
+    from path_config import project_path
 
-    with open(r'H:\code\DeepfakeBench\training\config\detector\sladd_xception.yaml', 'r') as f:
+    with open(project_path('training/config/detector/sladd_detector.yaml'), 'r') as f:
         config = yaml.safe_load(f)
     syn=synthesizer(config=config).cuda()
     config['data_manner'] = 'lmdb'

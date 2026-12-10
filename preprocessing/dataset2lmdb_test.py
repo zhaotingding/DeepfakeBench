@@ -1,4 +1,9 @@
 import os
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
+from path_config import data_path, lmdb_key
+import sys
 import json
 import cv2
 import lmdb
@@ -31,7 +36,7 @@ def create_lmdb_dataset(source_folder, lmdb_path, dataset_name, map_size):
                 image_path = os.path.join(root, file)
                 # 生成相对路径键
                 relative_path = f"{dataset_name}\\" + os.path.relpath(image_path, source_folder)
-                key = relative_path.encode('utf-8')
+                key = lmdb_key(relative_path)
                 # txn.delete(key)
                 # relative_path = f"{dataset_name}\\original_sequences" + os.path.relpath(image_path, source_folder)
                 # key = relative_path.encode('utf-8')
@@ -73,7 +78,7 @@ args = parser.parse_args()
 
 if __name__ == '__main__':
     # from config.yaml load parameters
-    yaml_path = './preprocessing/config.yaml'
+    yaml_path = Path(__file__).with_name("config.yaml")
     # open the yaml file
     try:
         with open(yaml_path, 'r') as f:
@@ -84,8 +89,8 @@ if __name__ == '__main__':
     config=config['to_lmdb']
     dataset_name = config['dataset_name']['default']
     dataset_size = args.dataset_size
-    dataset_root_path = config['dataset_root_path']['default']
-    output_lmdb_dir =config['output_lmdb_dir']['default']
+    dataset_root_path = data_path(config['dataset_root_path']['default'])
+    output_lmdb_dir = data_path(config['output_lmdb_dir']['default'])
     os.makedirs(output_lmdb_dir,exist_ok=True)
     dataset_dir_path = f"{dataset_root_path}/{dataset_name}"
     lmdb_path=f"{output_lmdb_dir}/{dataset_name}_lmdb"

@@ -292,10 +292,11 @@ class RFAM(nn.Module):
 
 
 if __name__ == '__main__':
+    from path_config import project_path
 
-    with open(r'H:\code\DeepfakeBench\training\config\detector\lrl.yaml', 'r') as f:
+    with open(project_path('training/config/detector/lrl.yaml'), 'r') as f:
         config = yaml.safe_load(f)
-    with open('./training/config/train_config.yaml', 'r') as f:
+    with open(project_path('training/config/train_config.yaml'), 'r') as f:
         config2 = yaml.safe_load(f)
     config.update(config2)
     if config['manualSeed'] is None:

@@ -1,8 +1,8 @@
 # log dir 
-log_dir: ./zhiyuanyan/logs/benchv2/icml25/release
+log_dir: ./logs/testing
 
 # model setting
-pretrained: 'no need to provide this for the effort model'
+pretrained: ./training/pretrained/clip-vit-large-patch14
 model_name: effort   # model name
 backbone_name: vit  # backbone name
 

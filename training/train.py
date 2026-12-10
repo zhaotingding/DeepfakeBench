@@ -3,14 +3,32 @@
 # date: 2023-03-30
 # description: training code.
 
-import os
 import argparse
+
+# 命令行参数解析器，用于接收训练相关配置
+parser = argparse.ArgumentParser(description='Process some paths.')
+parser.add_argument('--detector_path', type=str,
+                    default='training/config/detector/sbi.yaml',
+                    # 想要换backbone，先配置config下的detector的配置文件，然后在这里指定路径
+                    help='path to detector YAML file')
+parser.add_argument("--train_dataset", nargs="+")
+parser.add_argument("--test_dataset", nargs="+")
+parser.add_argument('--no-save_ckpt', dest='save_ckpt', action='store_false', default=True)  # 是否保存模型检查点 默认保存
+parser.add_argument('--no-save_feat', dest='save_feat', action='store_false', default=True)  # 是否保存特征 输入--no-save_feat 不保存
+parser.add_argument("--ddp", action='store_true', default=False)  # 是否启用分布式数据并行
+parser.add_argument('--local_rank', type=int, default=0)  # 分布式训练中的本地进程编号，设备编号
+parser.add_argument('--task_target', type=str, default="", help='specify the target of current training task')
+if __name__ == '__main__':
+    args = parser.parse_args()
+
+import os
+from path_config import load_config
+
 from os.path import join
 import cv2
 import random
 import datetime
 import time
-import yaml
 from tqdm import tqdm
 import numpy as np
 from datetime import timedelta
@@ -34,23 +52,6 @@ from detectors import DETECTOR  # 检测器模块
 from dataset import *
 from metrics.utils import parse_metric_for_print  # 工具函数，用于格式化评价指标输出
 from logger import create_logger, RankFilter
-
-
-# 命令行参数解析器，用于接收训练相关配置
-parser = argparse.ArgumentParser(description='Process some paths.')
-parser.add_argument('--detector_path', type=str,
-                    default='/data/home/zhiyuanyan/DeepfakeBenchv2/training/config/detector/sbi.yaml',
-                    # 想要换backbone，先配置config下的detector的配置文件，然后在这里指定路径
-                    help='path to detector YAML file')
-parser.add_argument("--train_dataset", nargs="+")
-parser.add_argument("--test_dataset", nargs="+")
-parser.add_argument('--no-save_ckpt', dest='save_ckpt', action='store_false', default=True)  # 是否保存模型检查点 默认保存
-parser.add_argument('--no-save_feat', dest='save_feat', action='store_false', default=True)  # 是否保存特征 输入--no-save_feat 不保存
-parser.add_argument("--ddp", action='store_true', default=False)  # 是否启用分布式数据并行
-parser.add_argument('--local_rank', type=int, default=0)  # 分布式训练中的本地进程编号，设备编号
-parser.add_argument('--task_target', type=str, default="", help='specify the target of current training task')
-args = parser.parse_args()
-torch.cuda.set_device(args.local_rank)  # 设置当前进程的CUDA设备
 
 
 def init_seed(config):
@@ -224,15 +225,10 @@ def choose_metric(config):  # 选择评价指标
     return metric_scoring
 
 
-def main():
+def main(args):
     # parse options and load config
-    with open(args.detector_path, 'r') as f:
-        config = yaml.safe_load(f)
-    with open('./training/config/train_config.yaml', 'r') as f:
-        config2 = yaml.safe_load(f)
-    if 'label_dict' in config:
-        config2['label_dict']=config['label_dict']
-    config.update(config2)  # 存在，则 config 中该键的值会被 config2 中对应的值替换。不存在，则会将该键值对添加到 config 中。
+    config = load_config(args.detector_path, 'train')
+    torch.cuda.set_device(args.local_rank)  # 设置当前进程的CUDA设备
     config['local_rank']=args.local_rank
     if config['dry_run']:
         config['nEpochs'] = 0
@@ -244,8 +240,6 @@ def main():
         config['test_dataset'] = args.test_dataset
     config['save_ckpt'] = args.save_ckpt
     config['save_feat'] = args.save_feat
-    if config['lmdb']:
-        config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'
     # create logger
     timenow=datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
     task_str = f"_{config['task_target']}" if config.get('task_target', None) is not None else ""
@@ -323,4 +317,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main(args)

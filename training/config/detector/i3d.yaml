@@ -1,5 +1,5 @@
 # log dir 
-log_dir: /data/home/zhiyuanyan/logs/i3d
+log_dir: ./logs/testing
 
 # model setting
 pretrained: ./training/pretrained/I3D_8x8_R50.pth   # path to a pre-trained model, if using one

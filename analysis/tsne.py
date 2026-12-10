@@ -1,4 +1,6 @@
 import numpy as np
+import argparse
+from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -27,17 +29,16 @@ def tsne_draw(x_transformed, numerical_labels, ax, epoch=0, log='', detector_nam
     ax.axis('off')
 
 
-detector_name_list = [
-    '/mntcephfs/lab_data/zhiyuanyan/benchmark_results/tsne/tsne_dict_xception_0_270.pkl',
-    '/mntcephfs/lab_data/zhiyuanyan/benchmark_results/tsne/tsne_dict_xception_0.pkl',
-]
+parser = argparse.ArgumentParser(description="Compare two saved feature sets.")
+parser.add_argument("features", nargs=2, type=Path)
+detector_name_list = parser.parse_args().features
 
 tsne = TSNE(n_components=2, perplexity=20, random_state=1024, learning_rate=250)
 fig, axs = plt.subplots(1, 2, figsize=(20,10))
 
 for i, tsne_dict in enumerate(detector_name_list):
     print(f'Processing {tsne_dict}...')
-    name = str(tsne_dict.split('/')[-1].split('.')[0].split('_')[-1])
+    name = tsne_dict.stem.split('_')[-1]
     with open(tsne_dict, 'rb') as f:
         tsne_dict = pickle.load(f)
     

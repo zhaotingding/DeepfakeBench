@@ -43,13 +43,8 @@ from dataset.utils import faceswap
 from scipy.ndimage.filters import gaussian_filter
 from skimage.transform import AffineTransform, warp
 
+from path_config import project_path
 from dataset.abstract_dataset import DeepfakeAbstractBaseDataset
-
-
-# Define face detector and predictor models
-face_detector = dlib.get_frontal_face_detector()
-predictor_path = 'preprocessing/dlib_tools/shape_predictor_81_face_landmarks.dat'
-face_predictor = dlib.shape_predictor(predictor_path)
 
 
 mean_face_x = np.array([
@@ -323,6 +318,8 @@ def align(im, face_detector, lmark_predictor, scale=0):
 
 class FWABlendDataset(DeepfakeAbstractBaseDataset):
     def __init__(self, config=None):
+        self.face_detector = dlib.get_frontal_face_detector()
+        self.face_predictor = dlib.shape_predictor(str(project_path('preprocessing/dlib_tools/shape_predictor_81_face_landmarks.dat')))
         super().__init__(config, mode='train')
         self.transforms = T.Compose([
             T.ToTensor(),
@@ -369,7 +366,7 @@ class FWABlendDataset(DeepfakeAbstractBaseDataset):
         im = np.array(self.load_rgb(img_path))
 
         # Get the alignment of the head
-        face_cache = align(im, face_detector, face_predictor)
+        face_cache = align(im, self.face_detector, self.face_predictor)
 
         # Get the aligned face and landmarks
         aligned_im_head, aligned_shape = get_aligned_face_and_landmarks(im, face_cache)

@@ -234,7 +234,8 @@ class SLADDXceptionDetector(AbstractDetector):
         return pred_dict
 
 if __name__ == '__main__':
-    with open(r'H:\code\DeepfakeBench\training\config\detector\sladd_xception.yaml', 'r') as f:
+    from path_config import project_path
+    with open(project_path('training/config/detector/sladd_detector.yaml'), 'r') as f:
         config = yaml.safe_load(f)
     if config['manualSeed'] is None:
         config['manualSeed'] = random.randint(1, 10000)

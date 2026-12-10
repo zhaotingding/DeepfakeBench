@@ -67,6 +67,9 @@ import concurrent.futures
 import numpy as np
 from tqdm import tqdm
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
+from path_config import data_path
 from imutils import face_utils
 from skimage import transform as trans
 
@@ -233,7 +236,7 @@ def video_manipulate(
 
     # Define face detector and predictor models
     face_detector = dlib.get_frontal_face_detector()
-    predictor_path = './dlib_tools/shape_predictor_81_face_landmarks.dat'
+    predictor_path = str(Path(__file__).with_name('dlib_tools') / 'shape_predictor_81_face_landmarks.dat')
     ## Check if predictor path exists
     if not os.path.exists(predictor_path):
         logger.error(f"Predictor path does not exist: {predictor_path}")
@@ -413,7 +416,7 @@ def preprocess(dataset_path, mask_path, mode, num_frames, stride, logger):
 
 if __name__ == '__main__':
     # from config.yaml load parameters
-    yaml_path = './config.yaml'
+    yaml_path = Path(__file__).with_name("config.yaml")
     # open the yaml file
     try:
         with open(yaml_path, 'r') as f:
@@ -423,7 +426,7 @@ if __name__ == '__main__':
 
     # Get the parameters
     dataset_name = config['preprocess']['dataset_name']['default']
-    dataset_root_path = config['preprocess']['dataset_root_path']['default']
+    dataset_root_path = data_path(config['preprocess']['dataset_root_path']['default'])
     comp = config['preprocess']['comp']['default']
     mode = config['preprocess']['mode']['default']
     stride = config['preprocess']['stride']['default']
@@ -433,7 +436,8 @@ if __name__ == '__main__':
     dataset_path = Path(os.path.join(dataset_root_path, dataset_name))
 
     # Create logger
-    log_path = f'./logs/{dataset_name}.log'
+    log_path = Path(__file__).with_name('logs') / f'{dataset_name}.log'
+    log_path.parent.mkdir(exist_ok=True)
     logger = create_logger(log_path)
 
     # Define dataset path based on the input arguments

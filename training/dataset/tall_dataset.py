@@ -154,7 +154,8 @@ class TALLDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == "__main__":
-    with open('training/config/detector/tall.yaml', 'r') as f:
+    from path_config import project_path
+    with open(project_path('training/config/detector/tall.yaml'), 'r') as f:
         config = yaml.safe_load(f)
     train_set = TALLDataset(
         config=config,

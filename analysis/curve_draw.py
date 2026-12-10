@@ -1,4 +1,5 @@
 import os
+import argparse
 import glob
 import pickle
 import numpy as np
@@ -12,7 +13,9 @@ from sklearn.metrics import classification_report, confusion_matrix, accuracy_sc
 
 # collect path for each detector
 available_list = ['srm', 'xception', 'f3net', 'ucf', 'cnn_aug', 'spsl', 'efficientnetb4', 'capsule', 'meso4', 'recce', 'meso4Inception', 'ffd', 'core', 'fwa', 'facexray']
-data_list = ['/mntcephfs/lab_data/zhiyuanyan/benchmark_results/auc_draw', '/mntcephfs/lab_data/yuanxinhang/benchmark_results/auc_draw', '/mntcephfs/lab_data/tianshuoge/benchmark_results/auc_draw']
+parser = argparse.ArgumentParser(description='Plot curves from benchmark result directories.')
+parser.add_argument('directories', nargs='+')
+data_list = parser.parse_args().directories
 detector_list = []
 for data in data_list:
     detector = os.listdir(data)

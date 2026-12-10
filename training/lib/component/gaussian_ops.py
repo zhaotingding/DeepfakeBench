@@ -94,7 +94,10 @@ class GaussianNoise(nn.Module):
 
 
 if __name__ == "__main__":
-    im = cv2.imread('E:\SRM\component\FF-F2F_0.png')
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("image")
+    im = cv2.imread(parser.parse_args().image)
     im_ten = im/255*2-1
     im_ten = torch.from_numpy(im_ten).unsqueeze(0).permute(0, 3, 1, 2).float()
     blur = GaussianSmoothing(channels=3, kernel_size=7, sigma=0.8)

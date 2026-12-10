@@ -184,8 +184,9 @@ class IIDDetector(AbstractDetector):
         return pred_dict
 
 if __name__ == '__main__':
+    from path_config import project_path
 
-    with open(r'H:\code\DeepfakeBench\training\config\detector\iid_detector.yaml', 'r') as f:
+    with open(project_path('training/config/detector/iid.yaml'), 'r') as f:
         config = yaml.safe_load(f)
     if config['manualSeed'] is None:
         config['manualSeed'] = random.randint(1, 10000)

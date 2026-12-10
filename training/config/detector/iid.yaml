@@ -1,8 +1,8 @@
 # log dir 
-log_dir: /data/home/zhiyuanyan/logs/benchv2/iid
+log_dir: ./logs/testing
 
 #LMDB dir
-lmdb_dir: 'I:\transform_2_lmdb'
+lmdb_dir: 'lmdb'
 
 # model setting
 pretrained: ./training/pretrained/xception-b5690688.pth #./training/pretrained/xception-b5690688.pth   # path to a pre-trained model, if using one

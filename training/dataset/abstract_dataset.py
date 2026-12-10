@@ -29,6 +29,7 @@ from torchvision import transforms as T
 
 import albumentations as A
 
+from path_config import frame_name, read_lmdb_value
 from .albu import IsotropicResize
 
 FFpp_pool=['FaceForensics++','FaceShifter','DeepFakeDetection','FF-DF','FF-F2F','FF-FS','FF-NT']#
@@ -159,14 +160,9 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
         video_name_list = []
 
         # Try to get the dataset information from the JSON file
-        if not os.path.exists(self.config['dataset_json_folder']):
-            self.config['dataset_json_folder'] = self.config['dataset_json_folder'].replace('/Youtu_Pangu_Security_Public', '/Youtu_Pangu_Security/public')
-        try:
-            with open(os.path.join(self.config['dataset_json_folder'], dataset_name + '.json'), 'r') as f:
-                dataset_info = json.load(f)
-        except Exception as e:
-            print(e)
-            raise ValueError(f'dataset {dataset_name} not exist!')
+        index_path = os.path.join(self.config['dataset_json_folder'], dataset_name + '.json')
+        with open(index_path, encoding='utf-8') as source:
+            dataset_info = json.load(source)
 
         # If JSON file exists, do the following data collection
         # FIXME: ugly, need to be modified here.
@@ -295,19 +291,16 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
         """
         size = self.config['resolution'] # if self.mode == "train" else self.config['resolution']
         if not self.lmdb:
-            if not file_path[0] == '.':
-                file_path =  f'./{self.config["rgb_dir"]}\\'+file_path
+            file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             assert os.path.exists(file_path), f"{file_path} does not exist"
             img = cv2.imread(file_path)
             if img is None:
                 raise ValueError('Loaded image is None: {}'.format(file_path))
         elif self.lmdb:
             with self.env.begin(write=False) as txn:
-                # transfer the path format from rgb-path to lmdb-key
-                if file_path[0]=='.':
-                    file_path=file_path.replace('./datasets\\','')
-
-                image_bin = txn.get(file_path.encode())
+                image_bin = read_lmdb_value(txn, file_path)
+                if image_bin is None:
+                    raise FileNotFoundError(f"LMDB frame not found: {file_path}")
                 image_buf = np.frombuffer(image_bin, dtype=np.uint8)
                 img = cv2.imdecode(image_buf, cv2.IMREAD_COLOR)
         img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
@@ -332,8 +325,7 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
         if file_path is None:
             return np.zeros((size, size, 1))
         if not self.lmdb:
-            if not file_path[0] == '.':
-                file_path =  f'./{self.config["rgb_dir"]}\\'+file_path
+            file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             if os.path.exists(file_path):
                 mask = cv2.imread(file_path, 0)
                 if mask is None:
@@ -342,11 +334,7 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
                 return np.zeros((size, size, 1))
         else:
             with self.env.begin(write=False) as txn:
-                # transfer the path format from rgb-path to lmdb-key
-                if file_path[0]=='.':
-                    file_path=file_path.replace('./datasets\\','')
-
-                image_bin = txn.get(file_path.encode())
+                image_bin = read_lmdb_value(txn, file_path)
                 if image_bin is None:
                     mask = np.zeros((size, size,3))
                 else:
@@ -373,18 +361,14 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
         if file_path is None:
             return np.zeros((81, 2))
         if not self.lmdb:
-            if not file_path[0] == '.':
-                file_path =  f'./{self.config["rgb_dir"]}\\'+file_path
+            file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             if os.path.exists(file_path):
                 landmark = np.load(file_path)
             else:
                 return np.zeros((81, 2))
         else:
             with self.env.begin(write=False) as txn:
-                # transfer the path format from rgb-path to lmdb-key
-                if file_path[0]=='.':
-                    file_path=file_path.replace('./datasets\\','')
-                binary = txn.get(file_path.encode())
+                binary = read_lmdb_value(txn, file_path)
                 landmark = np.frombuffer(binary, dtype=np.uint32).reshape((81, 2))
                 landmark=self.rescale_landmarks(np.float32(landmark), original_size=256, new_size=self.config['resolution'])
         return landmark
@@ -599,7 +583,8 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
 
 
 if __name__ == "__main__":
-    with open('/data/home/zhiyuanyan/DeepfakeBench/training/config/detector/video_baseline.yaml', 'r') as f:
+    from path_config import project_path
+    with open(project_path('training/config/detector/xception.yaml'), 'r') as f:
         config = yaml.safe_load(f)
     train_set = DeepfakeAbstractBaseDataset(
                 config = config,

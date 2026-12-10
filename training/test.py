@@ -1,14 +1,27 @@
 """
 eval pretained model.
 """
+import argparse
+
+parser = argparse.ArgumentParser(description='Process some paths.')
+parser.add_argument('--detector_path', type=str,
+                    default='training/config/detector/resnet34.yaml',
+                    help='path to detector YAML file')
+parser.add_argument("--test_dataset", nargs="+")
+parser.add_argument('--weights_path', type=str,
+                    required=True, help='checkpoint to evaluate (relative to repository root or absolute)')
+#parser.add_argument("--lmdb", action='store_true', default=False)
+if __name__ == '__main__':
+    args = parser.parse_args()
+
 import os
+from path_config import load_config, project_path
 import numpy as np
 from os.path import join
 import cv2
 import random
 import datetime
 import time
-import yaml
 import pickle
 from tqdm import tqdm
 from copy import deepcopy
@@ -32,18 +45,8 @@ from detectors import DETECTOR
 from metrics.base_metrics_class import Recorder
 from collections import defaultdict
 
-import argparse
-from logger import create_logger
 
-parser = argparse.ArgumentParser(description='Process some paths.')
-parser.add_argument('--detector_path', type=str, 
-                    default='/home/zhiyuanyan/DeepfakeBench/training/config/detector/resnet34.yaml',
-                    help='path to detector YAML file')
-parser.add_argument("--test_dataset", nargs="+")
-parser.add_argument('--weights_path', type=str, 
-                    default='/mntcephfs/lab_data/zhiyuanyan/benchmark_results/auc_draw/cnn_aug/resnet34_2023-05-20-16-57-22/test/FaceForensics++/ckpt_epoch_9_best.pth')
-#parser.add_argument("--lmdb", action='store_true', default=False)
-args = parser.parse_args()
+from logger import create_logger
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -145,22 +148,14 @@ def inference(model, data_dict):
     return predictions
 
 
-def main():
+def main(args):
     # parse options and load config
-    with open(args.detector_path, 'r') as f:
-        config = yaml.safe_load(f)
-    with open('./training/config/test_config.yaml', 'r') as f:
-        config2 = yaml.safe_load(f)
-    config.update(config2)
-    if 'label_dict' in config:
-        config2['label_dict']=config['label_dict']
-    weights_path = None
+    config = load_config(args.detector_path, 'test')
     # If arguments are provided, they will overwrite the yaml settings
     if args.test_dataset:
         config['test_dataset'] = args.test_dataset
-    if args.weights_path:
-        config['weights_path'] = args.weights_path
-        weights_path = args.weights_path
+    weights_path = str(project_path(args.weights_path))
+    config['weights_path'] = weights_path
     
     # init seed
     init_seed(config)
@@ -175,21 +170,13 @@ def main():
     # prepare the model (detector)
     model_class = DETECTOR[config['model_name']]
     model = model_class(config).to(device)
-    epoch = 0
-    if weights_path:
-        try:
-            epoch = int(weights_path.split('/')[-1].split('.')[0].split('_')[2])
-        except:
-            epoch = 0
-        ckpt = torch.load(weights_path, map_location=device)
-        model.load_state_dict(ckpt, strict=True)
-        print('===> Load checkpoint done!')
-    else:
-        print('Fail to load the pre-trained weights')
-    
+    ckpt = torch.load(weights_path, map_location=device)
+    model.load_state_dict(ckpt, strict=True)
+    print('===> Load checkpoint done!')
+
     # start testing
     best_metric = test_epoch(model, test_data_loaders)
     print('===> Test Done!')
 
 if __name__ == '__main__':
-    main()
+    main(args)

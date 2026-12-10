@@ -27,7 +27,6 @@ from torch.utils.data.sampler import Sampler
 from .abstract_dataset import DeepfakeAbstractBaseDataset
 
 
-private_path_prefix = '/home/zhaokangran/cvpr24/training'
 
 fake_dict = {
     'real': 0,
@@ -162,7 +161,6 @@ class CustomSampler(Sampler):
 
 class LSDADataset(DeepfakeAbstractBaseDataset):
 
-    on_3060 = "3060" in torch.cuda.get_device_name()
     transfer_dict = {
         'youtube':'FF-real',
         'Deepfakes':'FF-DF',
@@ -172,16 +170,6 @@ class LSDADataset(DeepfakeAbstractBaseDataset):
 
 
     }
-    if on_3060:
-        data_root = r'F:\Datasets\rgb\FaceForensics++'
-    else:
-        data_root = r'./datasets/FaceForensics++'
-    data_list = {
-        'test': r'./datasets/FaceForensics++/test.json',
-        'train': r'./datasets/FaceForensics++/train.json',
-        'eval': r'./datasets/FaceForensics++/val.json'
-    }
-
     def __init__(self, config=None, mode='train', with_dataset=['Deepfakes', 'Face2Face', 'FaceSwap', 'NeuralTextures']):
         super().__init__(config, mode)
         self.mode = mode
@@ -199,7 +187,9 @@ class LSDADataset(DeepfakeAbstractBaseDataset):
         self.config=config
         with open(self.config['dataset_json_folder']+'/FaceForensics++.json', 'r') as fd:
             self.img_json = json.load(fd)
-        with open(self.data_list[mode], 'r') as fd:
+        self.data_root = os.path.join(config['rgb_dir'], 'FaceForensics++')
+        split_name = 'val' if mode == 'eval' else mode
+        with open(os.path.join(self.data_root, split_name + '.json'), encoding='utf-8') as fd:
             data = json.load(fd)
             img_lines = []
             for pair in data:
@@ -363,7 +353,8 @@ class LSDADataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    with open('/data/home/zhiyuanyan/DeepfakeBench/training/config/detector/lsda.yaml', 'r') as f:
+    from path_config import project_path
+    with open(project_path('training/config/detector/lsda.yaml'), 'r') as f:
         config = yaml.safe_load(f)
     train_set = LSDADataset(config=config, mode='train')
     custom_sampler = CustomSampler(num_groups=2*360, n_frame_per_vid=config['frame_num']['train'], batch_size=config['train_batchSize'], videos_per_group=5)

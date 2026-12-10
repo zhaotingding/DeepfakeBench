@@ -112,9 +112,10 @@ class LRLDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    with open(r'H:\code\DeepfakeBench\training\config\detector\lrl_effnb4.yaml', 'r') as f:
+    from path_config import project_path
+    with open(project_path('training/config/detector/lrl.yaml'), 'r') as f:
         config = yaml.safe_load(f)
-    with open(r'H:\code\DeepfakeBench\training\config\train_config.yaml', 'r') as f:
+    with open(project_path('training/config/train_config.yaml'), 'r') as f:
         config2 = yaml.safe_load(f)
     random.seed(config['manualSeed'])
     torch.manual_seed(config['manualSeed'])

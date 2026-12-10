@@ -1,8 +1,8 @@
 # log dir 
-log_dir: /data/home/zhiyuanyan/logs/benchv2/lrl
+log_dir: ./logs/testing
 
 #LMDB dir
-lmdb_dir: 'I:\transform_2_lmdb'
+lmdb_dir: 'lmdb'
 
 pretrained: ./training/pretrained/efficientnet-b4-6ed6700e.pth #./training/pretrained/efficientnet-b4-6ed6700e.pth   # path to a pre-trained model, if using one
 model_name: lrl   # model name

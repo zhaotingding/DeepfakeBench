@@ -167,7 +167,10 @@ class SRMConv2d_Separate(nn.Module):
 
 
 if __name__ == "__main__":
-    im = cv2.imread('E:\SRM\component\FF-F2F_0.png')
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("image")
+    im = cv2.imread(parser.parse_args().image)
     im_ten = im/255*2-1
     im_ten = torch.from_numpy(im_ten).unsqueeze(0).permute(0, 3, 1, 2).float()
     # im_ten = torch.cat((im_ten, im_ten), dim=1)
