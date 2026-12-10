@@ -16,3 +16,4 @@
 /preprocessing/logs/*.log
 /.conda/
 /.venv/
+/docs/

@@ -20,12 +20,12 @@ preprocess:
 
 rearrange:
   dataset_name: # the name of dataset
-    choices: ['FaceForensics++', 'DeepFakeDetection', 'Celeb-DF-v1', 'Celeb-DF-v2','DFDCP', 'DFDC', 'DeeperForensics-1.0','UADFV','FaceShifter']
+    choices: ['FaceForensics++', 'DeepFakeDetection', 'Celeb-DF-v1', 'Celeb-DF-v2','DFDCP', 'DFDC', 'DeeperForensics-1.0','UADFV','FaceShifter', 'WildDeepfake', 'FFIW10K']
     default: 'FaceForensics++'
   dataset_root_path: # the root path to the dataset
     type: str
     default: 'rgb'
-  output_file_path: # the json path to the dataset
+  output_file_path: # shared JSON index directory for preprocessing, training and testing
     type: str
     default: 'config/dataset_json'
   comp: # the compression level of videos, only in the dataset of FaceForensics++.

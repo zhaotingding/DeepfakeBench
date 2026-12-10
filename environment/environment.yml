@@ -3,7 +3,8 @@ channels:
   - defaults
 dependencies:
   - python=3.10
-  - pip
+  - pip>=25.3
+  - setuptools=69.5.1
   - pyyaml=6.0.2
 variables:
   PYTHONNOUSERSITE: '1'

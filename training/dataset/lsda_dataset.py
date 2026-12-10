@@ -4,8 +4,10 @@ sys.path.append('.')
 import os
 import sys
 import json
+from pathlib import Path
+import warnings
+import re
 import math
-import yaml
 
 import numpy as np
 import cv2
@@ -185,37 +187,58 @@ class LSDADataset(DeepfakeAbstractBaseDataset):
         ])
         self.img_lines = []
         self.config=config
-        with open(self.config['dataset_json_folder']+'/FaceForensics++.json', 'r') as fd:
-            self.img_json = json.load(fd)
-        self.data_root = os.path.join(config['rgb_dir'], 'FaceForensics++')
         split_name = 'val' if mode == 'eval' else mode
-        with open(os.path.join(self.data_root, split_name + '.json'), encoding='utf-8') as fd:
-            data = json.load(fd)
-            img_lines = []
-            for pair in data:
-                r1, r2 = pair
-                step = 1
-                # collect a group with 1+len(fakes) videos, each video has self.frames[mode] frames。这里就是按同一个video这种顺序来存的，所以读的时候自然只要有了offset，就能对应的取了
-                #此外，这里面存的压根就不是路径，而是规范化的内容。
-                for i in range(0, config['frame_num'][mode], step):
-                    # collect real data here(r1)
-                    img_lines.append(('{}/{}'.format('youtube', r1), i, 0, mode))
+        with (Path(config['dataset_json_folder']) / 'FaceForensics++.json').open(encoding='utf-8') as fd:
+            index = json.load(fd)['FaceForensics++']
+        self.videos = {name: index[self.transfer_dict[name]][split_name][self.compression]
+                       for name in ['youtube', *with_dataset]}
+        split_file = Path(config['rgb_dir']) / 'FaceForensics++' / (split_name + '.json')
+        if split_file.is_file():
+            with split_file.open(encoding='utf-8') as fd:
+                pairs = json.load(fd)
+        else:
+            # 发布的 LMDB 索引按 split、压缩方式和伪造方法记录了源视频配对。
+            pairs = sorted({tuple(sorted(name.split('_'))) for method in with_dataset
+                            for name in self.videos[method] if re.fullmatch(r'\d+_\d+', name)})
+        data = []
+        for a, b in pairs:
+            originals = all(self.videos['youtube'].get(v, {}).get('frames') for v in (a, b))
+            manipulations = all(self.videos[m].get(v, {}).get('frames') for m in with_dataset
+                                for v in (f'{a}_{b}', f'{b}_{a}'))
+            if originals and manipulations:
+                data.append((a, b))
+        if not data:
+            raise ValueError(f'No complete FF++ video pairs for LSDA {split_name}/{self.compression}')
+        if len(data) < len(pairs):
+            warnings.warn(f'LSDA {split_name}/{self.compression}: using {len(data)} of {len(pairs)} '
+                          'pairs with both directions and all selected methods.', stacklevel=2)
+        self.num_groups = 2 * len(data)
+        self.videos_per_group = 1 + len(with_dataset)
+        img_lines = []
+        for pair in data:
+            r1, r2 = pair
+            step = 1
+            # collect a group with 1+len(fakes) videos, each video has self.frames[mode] frames。这里就是按同一个video这种顺序来存的，所以读的时候自然只要有了offset，就能对应的取了
+            #此外，这里面存的压根就不是路径，而是规范化的内容。
+            for i in range(0, config['frame_num'][mode], step):
+                # collect real data here(r1)
+                img_lines.append(('{}/{}'.format('youtube', r1), i, 0, mode))
 
-                for fake_d in with_dataset:
-                    # collect fake data here(r1_r2 * 4)
-                    for i in range(0, config['frame_num'][mode], step):
-                        img_lines.append(
-                            ('{}/{}_{}'.format(fake_d, r1, r2), i, self.fake_dict[fake_d], mode))
-                
+            for fake_d in with_dataset:
+                # collect fake data here(r1_r2 * 4)
                 for i in range(0, config['frame_num'][mode], step):
-                    # collect real data here(r2)
-                    img_lines.append(('{}/{}'.format('youtube', r2), i, 0, mode))
-                
-                for fake_d in with_dataset:
-                    # collect fake data here(r2_r1 * 4)
-                    for i in range(0, config['frame_num'][mode], step):
-                        img_lines.append(
-                            ('{}/{}_{}'.format(fake_d, r2, r1), i, self.fake_dict[fake_d], mode))
+                    img_lines.append(
+                        ('{}/{}_{}'.format(fake_d, r1, r2), i, self.fake_dict[fake_d], mode))
+
+            for i in range(0, config['frame_num'][mode], step):
+                # collect real data here(r2)
+                img_lines.append(('{}/{}'.format('youtube', r2), i, 0, mode))
+
+            for fake_d in with_dataset:
+                # collect fake data here(r2_r1 * 4)
+                for i in range(0, config['frame_num'][mode], step):
+                    img_lines.append(
+                        ('{}/{}_{}'.format(fake_d, r2, r1), i, self.fake_dict[fake_d], mode))
 
         # 2*360 (groups) * 1+len(with_dataset) (videos in each group) * self.frames[mode] (frames in each video)
         assert len(img_lines) == 2*len(data) * (1 + len(with_dataset)) * config['frame_num'][mode], "to match our custom sampler, the length should be 2*360*(1+len(with_dataset))*frames[mode]"
@@ -235,7 +258,10 @@ class LSDADataset(DeepfakeAbstractBaseDataset):
     def load_image(self, name, idx):
         instance_type, video_name = name.split('/')
         #其实并没有完全对应，而只是保证在同一video的目标时间区间内的一帧
-        all_frames = self.img_json[self.data_root.split(os.path.sep)[-1]][self.transfer_dict[instance_type]]['train']['c23'][video_name]['frames']
+        all_frames = self.videos[instance_type][video_name]['frames']
+        budget = self.config['frame_num'][self.mode]
+        if len(all_frames) < budget:
+            idx = idx * len(all_frames) // budget
         img_path = all_frames[idx]
 
         impath = img_path
@@ -247,25 +273,16 @@ class LSDADataset(DeepfakeAbstractBaseDataset):
         label = int(label)  # specific fake label from 1-4
 
         #取img没什么好说的。然后在这里把规范化的img_lines转为实际路径。
-        try:
-            img = self.load_image(name, idx)
-        except Exception as e:
-            # 下面处理不太合适，取的不是预期的video_id/fake_method，影响后面的lsda。
-            # random_idx = random.randint(0, len(self.img_lines)-1)
-            # print(f'Error loading image {name} at index {idx} due to the loading error. Try another one at index {random_idx}')
-            # return self.__getitem__(random_idx)
+        # 若某帧缺失，只重试同一个视频中的位置，保持 LSDA 的分组和方法标签。
+        budget = self.config['frame_num'][self.mode]
+        for offset in range(budget):
+            try:
+                img = self.load_image(name, (idx + offset) % budget)
+                break
+            except (OSError, ValueError, AssertionError, cv2.error) as exc:
+                if offset + 1 == budget:
+                    raise RuntimeError(f'Cannot read LSDA video {name} ({self.mode})') from exc
 
-            #边界条件判断，取同video的。
-            if idx==0:
-                new_index = index+1
-            elif idx==31:
-                new_index = index-1
-            else:
-                new_index = index + random.choice([-1,1]) # 通过随机防止死递归
-            print(f'Error loading image {name} at index {idx} due to the loading error. Try another one at index {new_index}')
-            return self.__getitem__(new_index)
-
-            
         if self.mode=='train':
             # do augmentation
             img = np.asarray(img) # convert PIL to numpy
@@ -353,11 +370,11 @@ class LSDADataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    from path_config import project_path
-    with open(project_path('training/config/detector/lsda.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
+    from path_config import load_config
+
+    config = load_config("training/config/detector/lsda.yaml", "train")
     train_set = LSDADataset(config=config, mode='train')
-    custom_sampler = CustomSampler(num_groups=2*360, n_frame_per_vid=config['frame_num']['train'], batch_size=config['train_batchSize'], videos_per_group=5)
+    custom_sampler = CustomSampler(num_groups=train_set.num_groups, n_frame_per_vid=config['frame_num']['train'], batch_size=config['train_batchSize'], videos_per_group=train_set.videos_per_group)
     train_data_loader = \
         torch.utils.data.DataLoader(
             dataset=train_set,

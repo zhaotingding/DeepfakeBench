@@ -5,13 +5,11 @@
 
 import sys
 
-import lmdb
 
 sys.path.append('.')
 
 import os
 import math
-import yaml
 import glob
 import json
 
@@ -29,7 +27,7 @@ from torchvision import transforms as T
 
 import albumentations as A
 
-from path_config import frame_name, read_lmdb_value
+from path_config import dataset_lmdb, frame_name, read_lmdb_value
 from .albu import IsotropicResize
 
 FFpp_pool=['FaceForensics++','FaceShifter','DeepFakeDetection','FF-DF','FF-F2F','FF-FS','FF-NT']#
@@ -58,9 +56,12 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
         
         # Set the configuration and mode
         self.config = config
-        self.mode = mode
+        self.split = mode
+        # val uses evaluation transforms and frame budgets while reading its own index split.
+        self.mode = 'test' if mode == 'val' else mode
+        self.group_labels = {}
         self.compression = config['compression']
-        self.frame_num = config['frame_num'][mode]
+        self.frame_num = config['frame_num'][self.mode]
 
         # Check if 'video_mode' exists in config, otherwise set video_level to False
         self.video_level = config.get('video_mode', False)
@@ -83,21 +84,21 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
                 if len(dataset_list)>1:
                     if all_in_pool(dataset_list,FFpp_pool):
                         lmdb_path = os.path.join(config['lmdb_dir'], f"FaceForensics++_lmdb")
-                        self.env = lmdb.open(lmdb_path, create=False, subdir=True, readonly=True, lock=False)
+                        self.lmdb_path = lmdb_path
                     else:
                         raise ValueError('Training with multiple dataset and lmdb is not implemented yet.')
                 else:
                     lmdb_path = os.path.join(config['lmdb_dir'], f"{dataset_list[0] if dataset_list[0] not in FFpp_pool else 'FaceForensics++'}_lmdb")
-                    self.env = lmdb.open(lmdb_path, create=False, subdir=True, readonly=True, lock=False)
-        elif mode == 'test':
-            one_data = config['test_dataset']
+                    self.lmdb_path = lmdb_path
+        elif mode in ('val', 'test'):
+            one_data = config[mode + '_dataset']
             # Test dataset should be evaluated separately. So collect only one dataset each time
             image_list, label_list, name_list = self.collect_img_and_label_for_one_dataset(one_data)
             if self.lmdb:
                 lmdb_path = os.path.join(config['lmdb_dir'], f"{one_data}_lmdb" if one_data not in FFpp_pool else 'FaceForensics++_lmdb')
-                self.env = lmdb.open(lmdb_path, create=False, subdir=True, readonly=True, lock=False)
+                self.lmdb_path = lmdb_path
         else:
-            raise NotImplementedError('Only train and test modes are supported.')
+            raise ValueError('Expected train, val or test mode.')
 
         assert len(image_list)!=0 and len(label_list)!=0, f"Collect nothing for {mode} mode!"
         self.image_list, self.label_list = image_list, label_list
@@ -109,8 +110,15 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
             'label': self.label_list, 
         }
         
+        if mode in ('val', 'test'):
+            self.data_dict['group'] = name_list
+
         self.transform = self.init_data_aug_method()
         
+    @property
+    def env(self):
+        return dataset_lmdb(self.lmdb_path)
+
     def init_data_aug_method(self):
         trans = A.Compose([           
             A.HorizontalFlip(p=self.config['data_aug']['flip_prob']),
@@ -184,7 +192,7 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
             cp = 'c40'
         # Get the information for the current dataset
         for label in dataset_info[dataset_name]:
-            sub_dataset_info = dataset_info[dataset_name][label][self.mode]
+            sub_dataset_info = dataset_info[dataset_name][label][self.split]
             # Special case for FaceForensics++ and DeepFakeDetection, choose the compression type
             if cp == None and dataset_name in ['FF-DF', 'FF-F2F', 'FF-FS', 'FF-NT', 'FaceForensics++','DeepFakeDetection','FaceShifter']:
                 sub_dataset_info = sub_dataset_info[self.compression]
@@ -201,11 +209,20 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
                     raise ValueError(f'Label {video_info["label"]} is not found in the configuration file.')
                 label = self.config['label_dict'][video_info['label']]
                 frame_paths = video_info['frames']
-                # sorted video path to the lists
-                if '\\' in frame_paths[0]:
-                    frame_paths = sorted(frame_paths, key=lambda x: int(x.split('\\')[-1].split('.')[0]))
-                else:
-                    frame_paths = sorted(frame_paths, key=lambda x: int(x.split('/')[-1].split('.')[0]))
+                if self.split in ('val', 'test'):
+                    group_label = int(label != 0)
+                    if dataset_name == 'FFIW10K':
+                        # Face and video truth can differ in multi-person forgeries.
+                        unique_video_name = video_info['video_id']
+                        group_label = video_info['video_label']
+                        if group_label not in (0, 1):
+                            raise ValueError(f"Invalid FFIW10K video label for {unique_video_name}")
+                    if self.group_labels.setdefault(unique_video_name, group_label) != group_label:
+                        raise ValueError(f"Conflicting video labels for {unique_video_name}")
+
+                # Official Bench indexes use numeric frame names. External indexes store chronological order.
+                if dataset_name not in ('WildDeepfake', 'FFIW10K'):
+                    frame_paths = sorted(frame_paths, key=lambda p: int(frame_name(p).rsplit('/', 1)[-1].split('.')[0]))
 
                 # Consider the case when the actual number of frames (e.g., 270) is larger than the specified (i.e., self.frame_num=32)
                 # In this case, we select self.frame_num frames from the original 270 frames
@@ -217,7 +234,7 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
                         start_frame = random.randint(0, total_frames - self.frame_num) if self.mode == 'train' else 0
                         frame_paths = frame_paths[start_frame:start_frame + self.frame_num]  # update total_frames
                     else:
-                        # Select self.frame_num frames evenly distributed throughout the video
+                        # The upstream image protocol keeps the first frame_num sorted frames.
                         step = total_frames // self.frame_num
                         frame_paths = [frame_paths[i] for i in range(0, total_frames, step)][:self.frame_num]
                 
@@ -303,6 +320,8 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
                     raise FileNotFoundError(f"LMDB frame not found: {file_path}")
                 image_buf = np.frombuffer(image_bin, dtype=np.uint8)
                 img = cv2.imdecode(image_buf, cv2.IMREAD_COLOR)
+                if img is None:
+                    raise ValueError(f'Invalid LMDB frame: {file_path}')
         img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         img = cv2.resize(img, (size, size), interpolation=cv2.INTER_CUBIC)
         return Image.fromarray(np.array(img, dtype=np.uint8))
@@ -323,7 +342,7 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
         """
         size = self.config['resolution']
         if file_path is None:
-            return np.zeros((size, size, 1))
+            return np.zeros((size, size, 1), dtype=np.float32)
         if not self.lmdb:
             file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             if os.path.exists(file_path):
@@ -331,16 +350,16 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
                 if mask is None:
                     mask = np.zeros((size, size))
             else:
-                return np.zeros((size, size, 1))
+                return np.zeros((size, size, 1), dtype=np.float32)
         else:
             with self.env.begin(write=False) as txn:
                 image_bin = read_lmdb_value(txn, file_path)
                 if image_bin is None:
-                    mask = np.zeros((size, size,3))
-                else:
-                    image_buf = np.frombuffer(image_bin, dtype=np.uint8)
-                    # cv2.IMREAD_GRAYSCALE为灰度图，cv2.IMREAD_COLOR为彩色图
-                    mask = cv2.imdecode(image_buf, cv2.IMREAD_COLOR)
+                    return np.zeros((size, size, 1), dtype=np.float32)
+                image_buf = np.frombuffer(image_bin, dtype=np.uint8)
+                mask = cv2.imdecode(image_buf, cv2.IMREAD_GRAYSCALE)
+                if mask is None:
+                    raise ValueError(f'Invalid LMDB mask: {file_path}')
         mask = cv2.resize(mask, (size, size)) / 255
         mask = np.expand_dims(mask, axis=2)
         return np.float32(mask)
@@ -359,16 +378,18 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
             None.
         """
         if file_path is None:
-            return np.zeros((81, 2))
+            return np.zeros((81, 2), dtype=np.float32)
         if not self.lmdb:
             file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             if os.path.exists(file_path):
                 landmark = np.load(file_path)
             else:
-                return np.zeros((81, 2))
+                return np.zeros((81, 2), dtype=np.float32)
         else:
             with self.env.begin(write=False) as txn:
                 binary = read_lmdb_value(txn, file_path)
+                if binary is None:
+                    return np.zeros((81, 2), dtype=np.float32)
                 landmark = np.frombuffer(binary, dtype=np.uint32).reshape((81, 2))
                 landmark=self.rescale_landmarks(np.float32(landmark), original_size=256, new_size=self.config['resolution'])
         return landmark
@@ -473,14 +494,17 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
             try:
                 image = self.load_rgb(image_path)
             except Exception as e:
-                # Skip this image and return the first one
+                if self.split != "train" or index == 0:
+                    raise RuntimeError(f"Cannot load {self.split} frame {image_path}") from e
+                # Training keeps the existing fallback for nonzero indexes.
                 print(f"Error loading image at index {index}: {e}")
                 return self.__getitem__(0)
             image = np.array(image)  # Convert to numpy array for data augmentation
 
             # Load mask and landmark (if needed)
             if self.config['with_mask']:
-                mask = self.load_mask(mask_path)
+                # Test face-crop indexes may have no separate mask path.
+                mask = self.load_mask(mask_path if mask_path != image_path else None)
             else:
                 mask = None
             if self.config['with_landmark']:
@@ -583,9 +607,9 @@ class DeepfakeAbstractBaseDataset(data.Dataset):
 
 
 if __name__ == "__main__":
-    from path_config import project_path
-    with open(project_path('training/config/detector/xception.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
+    from path_config import load_config
+
+    config = load_config("training/config/detector/xception.yaml", "train")
     train_set = DeepfakeAbstractBaseDataset(
                 config = config,
                 mode = 'train', 

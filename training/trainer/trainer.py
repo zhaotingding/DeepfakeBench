@@ -16,6 +16,7 @@ import logging
 import numpy as np
 from copy import deepcopy
 from collections import defaultdict
+from tempfile import TemporaryDirectory
 from tqdm import tqdm
 import time
 import torch
@@ -29,7 +30,7 @@ from torch.optim.swa_utils import AveragedModel, SWALR
 from torch import distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 from sklearn import metrics
-from metrics.utils import get_test_metrics
+from metrics.utils import average_test_metrics, get_test_metrics
 
 FFpp_pool=['FaceForensics++','FF-DF','FF-F2F','FF-FS','FF-NT']#
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -121,11 +122,10 @@ class Trainer(object):
     def load_ckpt(self, model_path):
         if os.path.isfile(model_path):
             saved = torch.load(model_path, map_location='cpu')
-            suffix = model_path.split('.')[-1]
-            if suffix == 'p':
-                self.model.load_state_dict(saved.state_dict())
-            else:
-                self.model.load_state_dict(saved)
+            state = saved.state_dict() if str(model_path).endswith('.p') else saved
+            model = self.model.module if isinstance(self.model, DDP) else self.model
+            torch.nn.modules.utils.consume_prefix_in_state_dict_if_present(state, 'module.')
+            model.load_state_dict(state, strict=True)
             self.logger.info('Model found in {}'.format(model_path))
         else:
             raise NotImplementedError(
@@ -136,15 +136,15 @@ class Trainer(object):
         os.makedirs(save_dir, exist_ok=True)
         ckpt_name = f"ckpt_best.pth"
         save_path = os.path.join(save_dir, ckpt_name)
-        if self.config['ddp'] == True:
-            torch.save(self.model.state_dict(), save_path)
+        if not self.config['ddp'] and 'svdd' in self.config['model_name']:
+            weights = {'R': self.model.R, 'c': self.model.c, 'state_dict': self.model.state_dict()}
         else:
-            if 'svdd' in self.config['model_name']:
-                torch.save({'R': self.model.R,
-                            'c': self.model.c,
-                            'state_dict': self.model.state_dict(),}, save_path)
-            else:
-                torch.save(self.model.state_dict(), save_path)
+            weights = self.model.state_dict()
+        # 先写完新权重，再替换上一个最佳检查点。
+        with TemporaryDirectory(dir=save_dir) as scratch:
+            pending = os.path.join(scratch, ckpt_name)
+            torch.save(weights, pending)
+            os.replace(pending, save_path)
         self.logger.info(f"Checkpoint saved to {save_path}, current ckpt is {ckpt_info}")
 
     def save_swa_ckpt(self):
@@ -177,15 +177,19 @@ class Trainer(object):
         save_dir = os.path.join(self.log_dir, phase, dataset_key)
         os.makedirs(save_dir, exist_ok=True)
         file_path = os.path.join(save_dir, 'metric_dict_best.pickle')
-        with open(file_path, 'wb') as file:
-            pickle.dump(metric_one_dataset, file)
+        with TemporaryDirectory(dir=save_dir) as scratch:
+            pending = os.path.join(scratch, 'metric_dict_best.pickle')
+            with open(pending, 'wb') as file:
+                pickle.dump(metric_one_dataset, file)
+            os.replace(pending, file_path)
         self.logger.info(f"Metrics saved to {file_path}")
 
     def train_step(self,data_dict):
+        loss_model = self.model.module if isinstance(self.model, DDP) else self.model
         if self.config['optimizer']['type']=='sam':
             for i in range(2):
                 predictions = self.model(data_dict)
-                losses = self.model.get_losses(data_dict, predictions)
+                losses = loss_model.get_losses(data_dict, predictions)
                 if i == 0:
                     pred_first = predictions
                     losses_first = losses
@@ -199,10 +203,7 @@ class Trainer(object):
         else:
 
             predictions = self.model(data_dict)
-            if type(self.model) is DDP:
-                losses = self.model.module.get_losses(data_dict, predictions)
-            else:
-                losses = self.model.get_losses(data_dict, predictions)
+            losses = loss_model.get_losses(data_dict, predictions)
             self.optimizer.zero_grad()  # zero_grad → forward → loss → backward → step 经典 5 步曲
             losses['overall'].backward()
             self.optimizer.step()
@@ -228,12 +229,15 @@ class Trainer(object):
         #times_per_epoch=4
 
         # 计算在每个epoch中的测试间隔步数 //是取整除法
-        test_step = len(train_data_loader) // times_per_epoch    # test 10 times per epoch
+        test_step = max(1, len(train_data_loader) // times_per_epoch)
+        primary = not self.config['ddp'] or dist.get_rank() == 0
+        test_best_metric = None
         step_cnt = epoch * len(train_data_loader)  # 计算当前epoch开始时的全局训练步数
 
         # save the training data_dict
         data_dict = train_data_loader.dataset.data_dict
-        self.save_data_dict('train', data_dict, ','.join(self.config['train_dataset']))
+        if primary:
+            self.save_data_dict('train', data_dict, ','.join(self.config['train_dataset']))
         # define training recorder
         train_recorder_loss = defaultdict(Recorder)  # 记录训练损失 模型forward→losses→Recorder.update()→保存整个epoch历史→average()→TensorBoard / log
         train_recorder_metric = defaultdict(Recorder)  # 记录训练指标
@@ -267,9 +271,9 @@ class Trainer(object):
                 train_recorder_loss[name].update(value)
 
             # run tensorboard to visualize the training process
-            if iteration % 300 == 0 and self.config['local_rank']==0:
-                if self.config['SWA'] and (epoch>self.config['swa_start'] or self.config['dry_run']):
-                    self.scheduler.step()
+            if iteration % 300 == 0 and self.config['SWA'] and (epoch>self.config['swa_start'] or self.config['dry_run']):
+                self.scheduler.step()  # 各个 rank 同步更新 SWA 学习率。
+            if iteration % 300 == 0 and primary:
                 # info for loss
                 loss_str = f"Iter: {step_cnt}    "
                 for k, v in train_recorder_loss.items():
@@ -304,30 +308,13 @@ class Trainer(object):
                 for name, recorder in train_recorder_metric.items():  # clear metric recorder
                     recorder.clear()
 
-            # run test
-            if (step_cnt+1) % test_step == 0:  # 按照测试间隔进行测试   #从0计数 step_cnt+1
-                if test_data_loaders is not None and (not self.config['ddp'] ):
+            if (step_cnt + 1) % test_step == 0:
+                if primary and test_data_loaders is not None:
                     self.logger.info("===> Test start!")
-                    test_best_metric = self.test_epoch(
-                        epoch,
-                        iteration,
-                        test_data_loaders,
-                        step_cnt,
-                    )
-                elif test_data_loaders is not None and (self.config['ddp'] and dist.get_rank() == 0):
-                    self.logger.info("===> Test start!")
-                    test_best_metric = self.test_epoch(
-                        epoch,
-                        iteration,
-                        test_data_loaders,
-                        step_cnt,
-                    )
-                else:
-                    test_best_metric = None
+                    test_best_metric = self.test_epoch(epoch, iteration, test_data_loaders, step_cnt)
+                if self.config['ddp']:
+                    dist.barrier()
 
-                    # total_end_time = time.time()
-            # total_elapsed_time = total_end_time - total_start_time
-            # print("总花费的时间: {:.2f} 秒".format(total_elapsed_time))
             step_cnt += 1  # 更新总的迭代步数，一个BATCH训练完毕，step_cnt就加1
         return test_best_metric
 
@@ -341,7 +328,8 @@ class Trainer(object):
 
         return acc_real, acc_fake
 
-    def test_one_dataset(self, data_loader):  # 这个函数只负责一个测试集，把 DataLoader 人为切开的 batch 边界重新消除
+    @torch.no_grad()
+    def test_one_dataset(self, data_loader, *, collect_features=True):  # 这个函数只负责一个测试集，把 DataLoader 人为切开的 batch 边界重新消除
         # define test recorder
         test_recorder_loss = defaultdict(Recorder)
         prediction_lists = []
@@ -352,15 +340,15 @@ class Trainer(object):
             if 'label_spe' in data_dict:
                 data_dict.pop('label_spe')  # remove the specific label
             data_dict['label'] = torch.where(data_dict['label']!=0, 1, 0)  # fix the label to 0 and 1 only
-            # move data to GPU elegantly
-            for key in data_dict.keys():
-                if data_dict[key]!=None:
-                    data_dict[key]=data_dict[key].cuda()
+            for key, value in data_dict.items():
+                if torch.is_tensor(value):
+                    data_dict[key] = value.to(device)
             # model forward without considering gradient computation
             predictions = self.inference(data_dict)
             label_lists += list(data_dict['label'].cpu().detach().numpy())
             prediction_lists += list(predictions['prob'].cpu().detach().numpy())
-            feature_lists += list(predictions['feat'].cpu().detach().numpy())
+            if collect_features:
+                feature_lists.extend(predictions['feat'].cpu().detach().numpy())
             if type(self.model) is not AveragedModel:  # 测试阶段仍然loss 测试loss不参与训练，只是作为是否过拟合的一个参考
                 # compute all losses for each batch data
                 if type(self.model) is DDP:
@@ -372,9 +360,10 @@ class Trainer(object):
                 for name, value in losses.items():
                     test_recorder_loss[name].update(value)
 
-        return test_recorder_loss, np.array(prediction_lists), np.array(label_lists),np.array(feature_lists)
+        features = np.array(feature_lists) if collect_features else None
+        return test_recorder_loss, np.array(prediction_lists), np.array(label_lists), features
 
-    def save_best(self,epoch,iteration,step,losses_one_dataset_recorder,key,metric_one_dataset):
+    def save_best(self,epoch,iteration,step,losses_one_dataset_recorder,key,metric_one_dataset,phase='test'):
         best_metric = self.best_metrics_all_time[key].get(self.metric_scoring,
                                                           float('-inf') if self.metric_scoring != 'eer' else float(
                                                               'inf'))
@@ -382,86 +371,80 @@ class Trainer(object):
         improved = (metric_one_dataset[self.metric_scoring] > best_metric) if self.metric_scoring != 'eer' else (
                     metric_one_dataset[self.metric_scoring] < best_metric)
         if improved:
-            # Update the best metric
+            # 按均值选模时，各库保留指标，最佳权重保存在 avg。
+            selected = key == 'avg' if self.config.get('save_avg', False) else (phase == 'val' or key not in FFpp_pool)
+            if self.config['save_ckpt'] and selected:
+                self.save_ckpt(phase, key, f"{epoch}+{iteration}")
+            record = metric_one_dataset
+            if key == 'avg':
+                record = dict(record, selection_metric=self.metric_scoring, epoch=epoch, iteration=iteration, step=step)
+            self.save_metrics(phase, record, key)
             self.best_metrics_all_time[key][self.metric_scoring] = metric_one_dataset[self.metric_scoring]
             if key == 'avg':
                 self.best_metrics_all_time[key]['dataset_dict'] = metric_one_dataset['dataset_dict']
-            # Save checkpoint, feature, and metrics if specified in config
-            if self.config['save_ckpt'] and key not in FFpp_pool:
-                self.save_ckpt('test', key, f"{epoch}+{iteration}")
-            self.save_metrics('test', metric_one_dataset, key)
         if losses_one_dataset_recorder is not None:
             # info for each dataset
             loss_str = f"dataset: {key}    step: {step}    "
             for k, v in losses_one_dataset_recorder.items():
-                writer = self.get_writer('test', key, k)  #  阶段 + 数据集 + 指标 对应的 TensorBoard 写入器
+                writer = self.get_writer(phase, key, k)  #  阶段 + 数据集 + 指标 对应的 TensorBoard 写入器
                 v_avg = v.average()
                 if v_avg == None:
                     print(f'{k} is not calculated')
                     continue
                 # tensorboard-1. loss
-                writer.add_scalar(f'test_losses/{k}', v_avg, global_step=step)
-                loss_str += f"testing-loss, {k}: {v_avg}    "
+                writer.add_scalar(f'{phase}_losses/{k}', v_avg, global_step=step)
+                loss_str += f"{phase}-loss, {k}: {v_avg}    "
             self.logger.info(loss_str)
         # tqdm.write(loss_str)
         metric_str = f"dataset: {key}    step: {step}    "
         for k, v in metric_one_dataset.items():
             if k == 'pred' or k == 'label' or k=='dataset_dict':  # 因为这些 pred label dataset_dict不是单个标量。
                 continue
-            metric_str += f"testing-metric, {k}: {v}    "
+            metric_str += f"{phase}-metric, {k}: {v}    "
             # tensorboard-2. metric
-            writer = self.get_writer('test', key, k)
-            writer.add_scalar(f'test_metrics/{k}', v, global_step=step)
+            writer = self.get_writer(phase, key, k)
+            writer.add_scalar(f'{phase}_metrics/{k}', v, global_step=step)
         if 'pred' in metric_one_dataset:
             acc_real, acc_fake = self.get_respect_acc(metric_one_dataset['pred'], metric_one_dataset['label'])
-            metric_str += f'testing-metric, acc_real:{acc_real}; acc_fake:{acc_fake}'
-            writer.add_scalar(f'test_metrics/acc_real', acc_real, global_step=step)
-            writer.add_scalar(f'test_metrics/acc_fake', acc_fake, global_step=step)
+            metric_str += f'{phase}-metric, acc_real:{acc_real}; acc_fake:{acc_fake}'
+            writer.add_scalar(f'{phase}_metrics/acc_real', acc_real, global_step=step)
+            writer.add_scalar(f'{phase}_metrics/acc_fake', acc_fake, global_step=step)
         self.logger.info(metric_str)
-    def test_epoch(self, epoch, iteration, test_data_loaders, step):
+    def test_epoch(self, epoch, iteration, test_data_loaders, step, phase='test'):
         # set model to eval mode
         self.setEval()  # 将模型设置为评估模式（关闭Dropout、BatchNorm的train模式行为）
 
-        # define test recorder
-        losses_all_datasets = {}
-        metrics_all_datasets = {}
-        best_metrics_per_dataset = defaultdict(dict)  # best metric for each dataset, for each metric
-        avg_metric = {'acc': 0, 'auc': 0, 'eer': 0, 'ap': 0,'video_auc': 0,'dataset_dict':{}}
-        # testing for all test data
-        keys = test_data_loaders.keys()
-        for key in keys:
+        # Scores here always belong to the same model state at this evaluation point.
+        scores_by_dataset = {}
+        for key, loader in test_data_loaders.items():
             # save the testing data_dict
-            data_dict = test_data_loaders[key].dataset.data_dict
-            self.save_data_dict('test', data_dict, key)
+            data_dict = loader.dataset.data_dict
+            self.save_data_dict(phase, data_dict, key)
 
             # compute loss for each dataset
-            losses_one_dataset_recorder, predictions_nps, label_nps, feature_nps = self.test_one_dataset(test_data_loaders[key])
-            # print(f'stack len:{predictions_nps.shape};{label_nps.shape};{len(data_dict["image"])}')
-            losses_all_datasets[key] = losses_one_dataset_recorder
-            metric_one_dataset=get_test_metrics(y_pred=predictions_nps,y_true=label_nps,img_names=data_dict['image'])
-            for metric_name, value in metric_one_dataset.items():
-                if metric_name in avg_metric:
-                    avg_metric[metric_name]+=value
-            avg_metric['dataset_dict'][key] = metric_one_dataset[self.metric_scoring]
+            losses_one_dataset_recorder, predictions_nps, label_nps, _ = self.test_one_dataset(loader, collect_features=False)
+            metric_one_dataset = get_test_metrics(predictions_nps, label_nps, data_dict['image'],
+                                                  group_ids=data_dict.get('group'),
+                                                  group_labels=getattr(loader.dataset, 'group_labels', None),
+                                                  dataset_name=key)
+            scores_by_dataset[key] = {k: v for k, v in metric_one_dataset.items() if k not in ('pred', 'label')}
             if type(self.model) is AveragedModel:  # 判断是否为SWA模型 特殊处理SWA模型（随机权重平均模型只需记录指标，不参与最佳模型保存）
                 metric_str = f"Iter Final for SWA:    "
                 for k, v in metric_one_dataset.items():
-                    metric_str += f"testing-metric, {k}: {v}    "
+                    metric_str += f"{phase}-metric, {k}: {v}    "
                 self.logger.info(metric_str)
                 continue  # 跳过后续模型保存步骤
-            self.save_best(epoch,iteration,step,losses_one_dataset_recorder,key,metric_one_dataset)
+            self.save_best(epoch,iteration,step,losses_one_dataset_recorder,key,metric_one_dataset,phase=phase)
 
-        if len(keys)>0 and self.config.get('save_avg',False):
-            # calculate avg value
-            for key in avg_metric:
-                if key != 'dataset_dict':
-                    avg_metric[key] /= len(keys)
-            self.save_best(epoch, iteration, step, None, 'avg', avg_metric)
+        if self.config.get('save_avg', False) and not isinstance(self.model, AveragedModel):
+            average = average_test_metrics(scores_by_dataset, self.config['test_dataset'], self.metric_scoring)
+            self.save_best(epoch, iteration, step, None, 'avg', average, phase=phase)
 
         self.logger.info('===> Test Done!')
         return self.best_metrics_all_time  # return all types of mean metrics for determining the best ckpt
 
     @torch.no_grad()
     def inference(self, data_dict):
-        predictions = self.model(data_dict, inference=True)
-        return predictions
+        # Only rank zero evaluates; bypass DDP's forward-time buffer broadcasts here.
+        model = self.model.module if isinstance(self.model, DDP) else self.model
+        return model(data_dict, inference=True)

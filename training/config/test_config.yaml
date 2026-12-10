@@ -1,8 +1,9 @@
 mode: test
+test_dataset: [Celeb-DF-v2, DFDC, FFIW10K, WildDeepfake]
+rgb_test_datasets: [WildDeepfake, FFIW10K]
 lmdb: True
 rgb_dir: 'rgb'
 lmdb_dir:  'lmdb'
-dataset_json_folder: 'config/dataset_json'
 label_dict:
   # DFD
   DFD_fake: 1
@@ -36,3 +37,8 @@ label_dict:
   # Roop
   roop_Real: 0
   roop_Fake: 1
+  # WildDeepfake face sequences and FFIW10K annotated faces
+  WDF_real: 0
+  WDF_fake: 1
+  FFIW_real: 0
+  FFIW_fake: 1

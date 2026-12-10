@@ -3,7 +3,6 @@ import math
 import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
-import yaml
 from PIL import Image
 import cv2
 from torchvision import transforms as T
@@ -634,13 +633,12 @@ class synthesizer(nn.Module):
 
 
 if __name__ == '__main__':
-    from path_config import project_path
+    from path_config import load_config
 
-    with open(project_path('training/config/detector/sladd_detector.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
+    config = load_config("training/config/detector/sladd_detector.yaml", "train")
+
     syn=synthesizer(config=config).cuda()
     config['data_manner'] = 'lmdb'
-    config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'
     config['sample_size']=256
     config['with_mask']=True
     config['with_landmark']=True

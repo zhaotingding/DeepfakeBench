@@ -54,21 +54,106 @@ After running this code, it will generates a json file looks like the below stru
 """
 
 
+import argparse
+import csv
 import os
 import sys
 import glob
 import re
-import cv2
 import json
 import yaml
-import pandas as pd
 from pathlib import Path
+from shutil import copymode
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "training"))
-from path_config import data_path
+from path_config import data_path, dataset_index_dir, dataset_name as canonical_dataset_name
 
 
-def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, compression_level='c23', perturbation = 'end_to_end'):
+IMAGE_TYPES = {".png", ".jpg", ".jpeg"}
+
+
+def wilddeepfake_index(rgb):
+    labels = {}
+    for kind in ("real", "fake"):
+        root = rgb / "WildDeepfake"
+        # The release uses underscores on Hugging Face and spaces in the authors' layout diagram.
+        folder = root / (kind + "_test")
+        if not folder.is_dir():
+            folder = root / (kind + " test")
+        if not folder.is_dir():
+            raise FileNotFoundError(folder)
+        label = "WDF_" + kind
+        sequences = {}
+        for directory, _, files in os.walk(folder):
+            frames = [Path(directory) / name for name in files if Path(name).suffix.lower() in IMAGE_TYPES]
+            if frames:
+                sequence = Path(directory).relative_to(folder).as_posix()
+                if sequence == ".":
+                    raise ValueError(f"Extract each face sequence into its own directory: {folder}")
+                frames.sort(key=lambda frame: int(frame.stem))
+                sequences[sequence] = {"label": label, "frames": [f.relative_to(rgb).as_posix() for f in frames]}
+        if not sequences:
+            raise ValueError(f"No extracted {kind} test face sequences in {folder}")
+        labels[label] = {"test": sequences}
+    return {"WildDeepfake": labels}
+
+
+def ffiw_index(rgb, manifest):
+    # Each track has annotated face truth. Every track also carries its enclosing video's truth.
+    labels = {"FFIW_real": {"test": {}}, "FFIW_fake": {"test": {}}}
+    tracks = {}
+    video_truth = {}
+    required = {"split", "video_id", "video_label", "track_id", "face_label", "frame_index", "frame_path"}
+    with Path(manifest).open(encoding="utf-8-sig", newline="") as source:
+        rows = csv.DictReader(source)
+        if not required.issubset(rows.fieldnames or []):
+            raise ValueError("Missing FFIW10K manifest columns: " + ", ".join(sorted(required - set(rows.fieldnames or []))))
+        for row in rows:
+            if row["split"] != "test":
+                continue
+            video, track = row["video_id"].strip(), row["track_id"].strip()
+            face, truth = int(row["face_label"]), int(row["video_label"])
+            if not video or not track or face not in (0, 1) or truth not in (0, 1) or face > truth:
+                raise ValueError(f"Invalid face or video annotation at CSV line {rows.line_num}")
+            if video_truth.setdefault(video, truth) != truth:
+                raise ValueError(f"Conflicting labels for video {video}")
+            crop = (rgb / row["frame_path"].replace("\\", "/")).resolve()
+            crop.relative_to(rgb / "FFIW10K")
+            if not crop.is_file() or crop.suffix.lower() not in IMAGE_TYPES:
+                raise FileNotFoundError(crop)
+            label, frames = tracks.setdefault((video, track), (face, {}))
+            frame = int(row["frame_index"])
+            if face != label or frame in frames:
+                raise ValueError(f"Inconsistent track truth or repeated frame at CSV line {rows.line_num}")
+            frames[frame] = crop.relative_to(rgb).as_posix()
+
+    for (video, track), (face, frames) in tracks.items():
+        label = "FFIW_fake" if face else "FFIW_real"
+        name = json.dumps([video, track], ensure_ascii=False)
+        labels[label]["test"][name] = {
+            "label": label, "video_id": video, "video_label": video_truth[video],
+            "frames": [frames[i] for i in sorted(frames)],
+        }
+    if set(video_truth.values()) != {0, 1} or any(not split["test"] for split in labels.values()):
+        raise ValueError("FFIW10K test needs annotated real and fake faces and videos.")
+    return {"FFIW10K": labels}
+
+
+def write_index(path, index, *, ensure_ascii=True):
+    """Publish a complete JSON file only after serialization succeeds."""
+    path = Path(path).resolve()
+    with TemporaryDirectory(dir=path.parent) as scratch:
+        pending = Path(scratch) / path.name
+        with pending.open('w', encoding='utf-8') as stream:
+            json.dump(index, stream, ensure_ascii=ensure_ascii)
+        if path.exists():
+            copymode(path, pending)
+        pending.replace(path)
+
+
+def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, compression_level='c23',
+                          perturbation='end_to_end', *, manifest=None):
     """
     Description:
         - Generate a JSON file containing information about the specified datasets' videos and frames.
@@ -79,6 +164,9 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
         - compression_level: The compression level of the dataset.
     """
 
+    dataset_name = canonical_dataset_name(dataset_name)
+    if dataset_name == 'FFIW10K' and manifest is None:
+        raise ValueError("FFIW10K requires --manifest (the annotated official test split).")
     dataset_root_path = str(Path(dataset_root_path).resolve())
     Path(output_file_path).mkdir(parents=True, exist_ok=True)
 
@@ -257,13 +345,10 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
         if dataset_name == 'FaceForensics++':
             for label, value in dataset_dict['FaceForensics++'].items():
                 if label != 'FF-real':
-                    with open(os.path.join(output_file_path,f'{label}.json'), 'w') as f:
-                        data = {label: {'FF-real': dataset_dict['FaceForensics++']['FF-real'],
-                                        label: value,
-                                        }}
-                        json.dump(data, f)
-                        print(f"Finish writing {label}.json")
-    
+                    data = {label: {'FF-real': dataset_dict['FaceForensics++']['FF-real'], label: value}}
+                    write_index(Path(output_file_path) / f'{label}.json', data)
+                    print(f"Finish writing {label}.json")
+
     ## Celeb-DF-v1 dataset
     ## Note: videos in Celeb-DF-v1/2 are not in the same format as in FaceForensics++ dataset
     elif dataset_name == 'Celeb-DF-v1':
@@ -379,6 +464,8 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
     
     ## DFDC dataset
     elif dataset_name == 'DFDC':
+        import pandas as pd
+
         dataset_path = os.path.join(dataset_root_path, dataset_name)
         dataset_dict[dataset_name] = {'DFDC_Real': {'train': {}, 'test': {}, 'val': {}},
                                 'DFDC_Fake': {'train': {}, 'test': {}, 'val': {}}}
@@ -424,6 +511,8 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
 
     ## DeeperForensics-1.0 dataset
     elif dataset_name == 'DeeperForensics-1.0':
+        import cv2
+
         with open(os.path.join(dataset_root_path, dataset_name, 'lists/splits/train.txt'), 'r') as f:
             train_txt = f.readlines()
             train_txt = [line.strip().split('.')[0] for line in train_txt]
@@ -451,11 +540,8 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                 else:
                     raise ValueError(f"wrong in processing vidname {dataset_name}: {line}")
                 label = 'DF_fake'
-                frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
-                ## if frame image in frame_paths is not the correct png, skip this frame yxh
-                for frame_path in frame_paths:
-                    if cv2.imread(frame_path) is None:
-                        frame_paths.remove(frame_path)
+                frame_paths = index_paths(frame.path for frame in os.scandir(video_path)
+                                          if cv2.imread(frame.path) is not None)
                 dataset_dict[dataset_name][label][set_attr][video_name] = {'label': label, 'frames': frame_paths}
         for actor_path in os.scandir(os.path.join(dataset_path, 'source_videos')):
             print("actor",actor_path.name)
@@ -464,12 +550,9 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
             label = 'DF_real'
             video_paths = [os.path.join(actor_path, 'frames', video.name) for video in os.scandir(os.path.join(actor_path, 'frames'))]
             for video_path in video_paths:
-                video_name = video_path.split('/')[-1]
-                frame_paths = index_paths([os.path.join(video_path, frame.name) for frame in os.scandir(video_path)])
-                ## if frame image in frame_paths is not the correct png, skip this frame yxh
-                for frame_path in frame_paths:
-                    if cv2.imread(frame_path) is None:
-                        frame_paths.remove(frame_path)
+                video_name = Path(video_path).name
+                frame_paths = index_paths(frame.path for frame in os.scandir(video_path)
+                                          if cv2.imread(frame.path) is not None)
                 dataset_dict[dataset_name][label]['train'][video_name] = {'label': label, 'frames': frame_paths}
                 dataset_dict[dataset_name][label]['test'][video_name] = {'label': label, 'frames': frame_paths}
                 dataset_dict[dataset_name][label]['val'][video_name] = {'label': label, 'frames': frame_paths}
@@ -501,27 +584,40 @@ def generate_dataset_file(dataset_name, dataset_root_path, output_file_path, com
                         dataset_dict[dataset_name][label]['test'][video_name] = {'label': label, 'frames': frame_paths}
                         dataset_dict[dataset_name][label]['val'][video_name] = {'label': label, 'frames': frame_paths}
 
-    # Convert the dataset dictionary to JSON format and save to file
-    output_file_path = os.path.join(output_file_path, dataset_name + '.json')
-    with open(output_file_path, 'w') as f:
-        json.dump(dataset_dict, f)
-    # print the successfully generated dataset dictionary
-    print(f"{dataset_name}.json generated successfully.")
+    elif dataset_name == 'WildDeepfake':
+        dataset_dict = wilddeepfake_index(Path(dataset_root_path))
+    elif dataset_name == 'FFIW10K':
+        dataset_dict = ffiw_index(Path(dataset_root_path), manifest)
+    else:
+        raise ValueError(f"Unsupported dataset: {dataset_name}")
+
+    external = dataset_name in ('WildDeepfake', 'FFIW10K')
+    destination = Path(output_file_path) / (dataset_name + '.json')
+    write_index(destination, dataset_dict, ensure_ascii=not external)
+    if external:
+        counts = {label: len(data['test']) for label, data in dataset_dict[dataset_name].items()}
+        print(f"{destination} {counts}")
+    else:
+        print(f"{dataset_name}.json generated successfully.")
+
+
+def main():
+    with Path(__file__).with_name("config.yaml").open(encoding="utf-8") as source:
+        config = yaml.safe_load(source)['rearrange']
+    selector = config['dataset_name']
+    parser = argparse.ArgumentParser(description='Generate a DeepfakeBench dataset index.')
+    parser.add_argument('dataset', nargs='?', choices=[*selector['choices'], 'WDF'],
+                        default=selector['default'], help='dataset (default: %(default)s)')
+    parser.add_argument('--manifest', type=Path, help='FFIW10K CSV derived from the authorized split and face annotations')
+    args = parser.parse_args()
+    if args.dataset == 'FFIW10K' and args.manifest is None:
+        parser.error("FFIW10K requires --manifest")
+    if args.manifest is not None and args.dataset != 'FFIW10K':
+        parser.error("--manifest applies to FFIW10K")
+    generate_dataset_file(args.dataset, data_path(config['dataset_root_path']['default']),
+                          dataset_index_dir(config['output_file_path']['default']), config['comp']['default'],
+                          config['perturbation']['default'], manifest=args.manifest)
+
 
 if __name__ == '__main__':
-    # from config.yaml load parameters
-    yaml_path = Path(__file__).with_name("config.yaml")
-    # open the yaml file
-    try:
-        with open(yaml_path, 'r') as f:
-            config = yaml.safe_load(f)
-    except yaml.parser.ParserError as e:
-        print("YAML file parsing error:", e)
-
-    dataset_name = config['rearrange']['dataset_name']['default']
-    dataset_root_path = data_path(config['rearrange']['dataset_root_path']['default'])
-    output_file_path = data_path(config['rearrange']['output_file_path']['default'])
-    comp = config['rearrange']['comp']['default']
-    perturbation = config['rearrange']['perturbation']['default']
-    # Call the generate_dataset_file function
-    generate_dataset_file(dataset_name, dataset_root_path, output_file_path, comp, perturbation)
+    main()

@@ -31,7 +31,6 @@ import logging
 import random
 
 import numpy as np
-import yaml
 from sklearn import metrics
 from typing import Union
 from collections import defaultdict
@@ -234,9 +233,9 @@ class SLADDXceptionDetector(AbstractDetector):
         return pred_dict
 
 if __name__ == '__main__':
-    from path_config import project_path
-    with open(project_path('training/config/detector/sladd_detector.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
+    from path_config import load_config
+
+    config = load_config("training/config/detector/sladd_detector.yaml", "train")
     if config['manualSeed'] is None:
         config['manualSeed'] = random.randint(1, 10000)
     random.seed(config['manualSeed'])
@@ -245,7 +244,6 @@ if __name__ == '__main__':
         torch.cuda.manual_seed_all(config['manualSeed'])
     detector=SLADDXceptionDetector(config=config).to(device)
     config['data_manner'] = 'lmdb'
-    config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'
     config['sample_size']=256
     config['with_mask']=True
     config['with_landmark']=True

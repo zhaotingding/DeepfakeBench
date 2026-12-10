@@ -12,7 +12,6 @@ import math
 import torch
 import random
 
-import yaml
 from PIL import Image, ImageDraw
 import numpy as np
 from torch.utils.data import DataLoader
@@ -96,16 +95,11 @@ def draw_landmark(img,landmark):
 
 
 if __name__ == '__main__':
-    from path_config import project_path
-    detector_path = r"./training/config/detector/xception.yaml"
+    from path_config import load_config
+
+    config = load_config("training/config/detector/xception.yaml", "train")
     # weights_path = "./ckpts/xception/CDFv2/tb_v1/ov.pth"
-    with open(detector_path, 'r') as f:
-        config = yaml.safe_load(f)
-    with open(project_path('training/config/train_config.yaml'), 'r') as f:
-        config2 = yaml.safe_load(f)
-    config2['data_manner'] = 'lmdb'
-    config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'
-    config.update(config2)
+    config['data_manner'] = 'lmdb'
     dataset = IIDDataset(config=config)
     batch_size = 2
     dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True,collate_fn=dataset.collate_fn)

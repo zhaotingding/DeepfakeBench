@@ -7,13 +7,12 @@ The code is designed for Face X-ray.
 '''
 
 import os
-from path_config import project_path
+from .generate_xray_nearest import load_training_landmarks
+from path_config import dataset_lmdb, frame_name, read_lmdb_value
 import sys
 import json
-import pickle
 import time
 
-import lmdb
 import numpy as np
 import albumentations as A
 import cv2
@@ -22,7 +21,6 @@ from PIL import Image
 from skimage.util import random_noise
 from scipy import linalg
 import heapq as hq
-import lmdb
 import torch
 from torch.autograd import Variable
 from torch.utils import data
@@ -63,20 +61,10 @@ class FFBlendDataset(data.Dataset):
         self.lmdb = config.get('lmdb', False)
         if self.lmdb:
             lmdb_path = os.path.join(config['lmdb_dir'], f"FaceForensics++_lmdb")
-            self.env = lmdb.open(lmdb_path, create=False, subdir=True, readonly=True, lock=False)
+            self.lmdb_path = lmdb_path
 
         # Check if the dictionary has already been created
-        if os.path.exists('training/lib/nearest_face_info.pkl'):
-            with open(project_path('training/lib/nearest_face_info.pkl'), 'rb') as f:
-                face_info = pickle.load(f)
-        else:
-            raise ValueError(f"Need to run the dataset/generate_xray_nearest.py before training the face xray.")
-        self.face_info = face_info
-        # Check if the dictionary has already been created
-        if os.path.exists('training/lib/landmark_dict_ffall.pkl'):
-            with open(project_path('training/lib/landmark_dict_ffall.pkl'), 'rb') as f:
-                landmark_dict = pickle.load(f)
-        self.landmark_dict = landmark_dict
+        self.face_info, self.landmark_dict = load_training_landmarks(config)
         self.imid_list = self.get_training_imglist()
         self.transforms = T.Compose([
             # T.GaussianBlur(kernel_size=3, sigma=(0.1, 2.0)),
@@ -136,6 +124,10 @@ class FFBlendDataset(data.Dataset):
         return im_aug['image']
 
     
+    @property
+    def env(self):
+        return dataset_lmdb(self.lmdb_path)
+
     def get_training_imglist(self):
         """
         Get the list of training images.
@@ -161,8 +153,7 @@ class FFBlendDataset(data.Dataset):
         """
         size = self.config['resolution'] # if self.mode == "train" else self.config['resolution']
         if not self.lmdb:
-            if not file_path[0] == '.':
-                file_path =  f'./{self.config["rgb_dir"]}\\'+file_path
+            file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             assert os.path.exists(file_path), f"{file_path} does not exist"
             img = cv2.imread(file_path)
             if img is None:
@@ -170,12 +161,14 @@ class FFBlendDataset(data.Dataset):
         elif self.lmdb:
             with self.env.begin(write=False) as txn:
                 # transfer the path format from rgb-path to lmdb-key
-                if file_path[0]=='.':
-                    file_path=file_path.replace('./datasets\\','')
 
-                image_bin = txn.get(file_path.encode())
+                image_bin = read_lmdb_value(txn, file_path)
+                if image_bin is None:
+                    raise FileNotFoundError(f'LMDB frame not found: {file_path}')
                 image_buf = np.frombuffer(image_bin, dtype=np.uint8)
                 img = cv2.imdecode(image_buf, cv2.IMREAD_COLOR)
+                if img is None:
+                    raise ValueError(f'Invalid LMDB frame: {file_path}')
         img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         img = cv2.resize(img, (size, size), interpolation=cv2.INTER_CUBIC)
         return np.array(img, dtype=np.uint8)
@@ -196,25 +189,25 @@ class FFBlendDataset(data.Dataset):
         """
         size = self.config['resolution']
         if file_path is None:
-            if not file_path[0] == '.':
-                file_path =  f'./{self.config["rgb_dir"]}\\'+file_path
-            return np.zeros((size, size, 1))
+            return np.zeros((size, size, 1), dtype=np.float32)
         if not self.lmdb:
+            file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             if os.path.exists(file_path):
                 mask = cv2.imread(file_path, 0)
                 if mask is None:
                     mask = np.zeros((size, size))
             else:
-                return np.zeros((size, size, 1))
+                return np.zeros((size, size, 1), dtype=np.float32)
         else:
             with self.env.begin(write=False) as txn:
                 # transfer the path format from rgb-path to lmdb-key
-                if file_path[0]=='.':
-                    file_path=file_path.replace('./datasets\\','')
-                image_bin = txn.get(file_path.encode())
+                image_bin = read_lmdb_value(txn, file_path)
+                if image_bin is None:
+                    return np.zeros((size, size, 1), dtype=np.float32)
                 image_buf = np.frombuffer(image_bin, dtype=np.uint8)
-                # cv2.IMREAD_GRAYSCALE为灰度图，cv2.IMREAD_COLOR为彩色图
-                mask = cv2.imdecode(image_buf, cv2.IMREAD_COLOR)
+                mask = cv2.imdecode(image_buf, cv2.IMREAD_GRAYSCALE)
+                if mask is None:
+                    raise ValueError(f'Invalid LMDB mask: {file_path}')
         mask = cv2.resize(mask, (size, size)) / 255
         mask = np.expand_dims(mask, axis=2)
         return np.float32(mask)
@@ -233,20 +226,19 @@ class FFBlendDataset(data.Dataset):
             None.
         """
         if file_path is None:
-            return np.zeros((81, 2))
+            return np.zeros((81, 2), dtype=np.float32)
         if not self.lmdb:
-            if not file_path[0] == '.':
-                file_path =  f'./{self.config["rgb_dir"]}\\'+file_path
+            file_path = os.path.join(self.config['rgb_dir'], frame_name(file_path))
             if os.path.exists(file_path):
                 landmark = np.load(file_path)
             else:
-                return np.zeros((81, 2))
+                return np.zeros((81, 2), dtype=np.float32)
         else:
             with self.env.begin(write=False) as txn:
                 # transfer the path format from rgb-path to lmdb-key
-                if file_path[0]=='.':
-                    file_path=file_path.replace('./datasets\\','')
-                binary = txn.get(file_path.encode())
+                binary = read_lmdb_value(txn, file_path)
+                if binary is None:
+                    return np.zeros((81, 2), dtype=np.float32)
                 landmark = np.frombuffer(binary, dtype=np.uint32).reshape((81, 2))
         return np.float32(landmark)
 

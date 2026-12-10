@@ -13,7 +13,8 @@ parser.add_argument('--detector_path', type=str,
                     # 想要换backbone，先配置config下的detector的配置文件，然后在这里指定路径
                     help='path to detector YAML file')
 parser.add_argument("--train_dataset", nargs="+")
-parser.add_argument("--test_dataset", nargs="+")
+parser.add_argument("--test_dataset", nargs="+",
+                    help="test datasets for this run and its mean checkpoint score (default: test_config.yaml)")
 parser.add_argument('--no-save_ckpt', dest='save_ckpt', action='store_false', default=True)  # 是否保存模型检查点 默认保存
 parser.add_argument('--no-save_feat', dest='save_feat', action='store_false', default=True)  # 是否保存特征 输入--no-save_feat 不保存
 parser.add_argument("--ddp", action='store_true', default=False)  # 是否启用分布式数据并行
@@ -22,12 +23,13 @@ parser.add_argument('--task_target', type=str, default="", help='specify the tar
 if __name__ == '__main__':
     args = parser.parse_args()
 
-from path_config import load_config
+from path_config import load_training_configs
 
 from os.path import join
 import cv2
 import random
 import datetime
+import logging
 import time
 from tqdm import tqdm
 import numpy as np
@@ -47,11 +49,9 @@ import torch.distributed as dist
 from optimizor.SAM import SAM  # 引入SAM优化器（Sharpness-Aware Minimization）
 from optimizor.LinearLR import LinearDecayLR  # 自定义的线性学习率衰减器
 
-from trainer.trainer import Trainer
-from detectors import DETECTOR  # 检测器模块
 from dataset import *
 from metrics.utils import parse_metric_for_print  # 工具函数，用于格式化评价指标输出
-from logger import create_logger, RankFilter
+from logger import create_logger
 
 
 def init_seed(config):
@@ -93,7 +93,7 @@ def prepare_training_data(config):
                 )
     if config['model_name'] == 'lsda':  # 根据模型名称或配置决定是否使用自定义采样器或分布式采样器
         from dataset.lsda_dataset import CustomSampler
-        custom_sampler = CustomSampler(num_groups=2*360, n_frame_per_vid=config['frame_num']['train'], batch_size=config['train_batchSize'], videos_per_group=5)  # 实例化一个自定义采样器，CustomSampler 可以控制如何在每个批次中选择视频和帧
+        custom_sampler = CustomSampler(num_groups=train_set.num_groups, n_frame_per_vid=config['frame_num']['train'], batch_size=config['train_batchSize'], videos_per_group=train_set.videos_per_group)  # 实例化一个自定义采样器，CustomSampler 可以控制如何在每个批次中选择视频和帧
         train_data_loader = \
             torch.utils.data.DataLoader(
                 dataset=train_set,
@@ -130,6 +130,8 @@ def prepare_testing_data(config):
         # 创建配置的副本，防止修改原始配置 create a copy of config to avoid altering the original one
         config = config.copy()  # create a copy of config to avoid altering the original one
         config['test_dataset'] = test_name  # specify the current test dataset
+        if test_name in config.get('rgb_test_datasets', ()):
+            config['lmdb'] = False
         if not config.get('dataset_type', None) == 'lrl':
             test_set = DeepfakeAbstractBaseDataset(
                     config=config,
@@ -148,7 +150,7 @@ def prepare_testing_data(config):
                 shuffle=False,  # 测试时不打乱数据
                 num_workers=int(config['workers']),
                 collate_fn=test_set.collate_fn,
-                drop_last = (test_name=='DeepFakeDetection'),
+                drop_last = False,  # 分组评测保留最后一批，保证预测与样本一一对应
             )
 
         return test_data_loader
@@ -214,6 +216,7 @@ def choose_scheduler(config, optimizer):  # 学习率调度器 优化器决定�
             config['nEpochs'],
             int(config['nEpochs']/4),
         )
+        return scheduler
     else:
         raise NotImplementedError('Scheduler {} is not implemented'.format(config['lr_scheduler']))
 
@@ -225,23 +228,17 @@ def choose_metric(config):  # 选择评价指标
     return metric_scoring
 
 
-def main(args):
-    # parse options and load config
-    config = load_config(args.detector_path, 'train')
-    torch.cuda.set_device(args.local_rank)  # 设置当前进程的CUDA设备
-    config['local_rank']=args.local_rank
-    if config['dry_run']:
-        config['nEpochs'] = 0
-        config['save_feat']=False
-    # If arguments are provided, they will overwrite the yaml settings
-    if args.train_dataset:
-        config['train_dataset'] = args.train_dataset
-    if args.test_dataset:
-        config['test_dataset'] = args.test_dataset
-    config['save_ckpt'] = args.save_ckpt
-    config['save_feat'] = args.save_feat
-    # create logger
-    timenow=datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
+def prepare_run_logger(config):
+    # 全部进程使用 rank 0 的实验时间。只有主进程打开日志文件、写入配置头。
+    primary = not config['ddp'] or dist.get_rank() == 0
+    stamp = [datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S') if primary else None]
+    if config['ddp']:
+        dist.broadcast_object_list(stamp, src=0)
+    timenow = stamp[0]
+    if not primary:
+        logger = logging.getLogger('deepfakebench.worker')
+        logger.disabled = True
+        return logger, timenow
     task_str = f"_{config['task_target']}" if config.get('task_target', None) is not None else ""
     logger_path =  os.path.join(
                 config['log_dir'],
@@ -250,7 +247,24 @@ def main(args):
     os.makedirs(logger_path, exist_ok=True)
     logger = create_logger(os.path.join(logger_path, 'training.log'))
     logger.info('Save log to {}'.format(logger_path))
-    config['ddp']= args.ddp
+    return logger, timenow
+
+
+def main(args):
+    # parse options and load config
+    config, test_config = load_training_configs(args.detector_path, args.test_dataset, train_datasets=args.train_dataset)
+    torch.cuda.set_device(args.local_rank)  # 设置当前进程的CUDA设备
+    config['local_rank']=args.local_rank
+    if config['dry_run']:
+        config['nEpochs'] = 0
+        config['save_feat']=False
+    # If arguments are provided, they will overwrite the yaml settings
+    config['save_ckpt'] = args.save_ckpt
+    config['save_feat'] = args.save_feat
+    config['ddp'] = args.ddp
+    if config['ddp']:  # 如果启用分布式数据并行（DDP），在所有 rank 开始记录前初始化通信组。
+        dist.init_process_group(backend='nccl', timeout=timedelta(minutes=config.get('ddp_timeout_minutes', 180)))
+    logger, timenow = prepare_run_logger(config)
     # print configuration
     logger.info("--------------- Configuration ---------------")
     params_string = "Parameters: \n"
@@ -264,20 +278,17 @@ def main(args):
     # set cudnn benchmark if needed
     if config['cudnn']:
         cudnn.benchmark = True
-    if config['ddp']:  # 如果启用分布式数据并行（DDP），初始化通信进程组
-        # dist.init_process_group(backend='gloo')
-        dist.init_process_group(
-            backend='nccl',
-            timeout=timedelta(minutes=30)
-        )
-        logger.addFilter(RankFilter(0))  # 仅记录主进程日志
     # prepare the training data loader
     train_data_loader = prepare_training_data(config)
 
-    # prepare the testing data loader
-    test_data_loaders = prepare_testing_data(config)
+    # 按本次选定的测试集创建加载器，各库使用自己的 test 划分和存储后端。
+    test_data_loaders = None
+    if not config['ddp'] or dist.get_rank() == 0:
+        test_data_loaders = prepare_testing_data(test_config)
 
     # prepare the model (detector)
+    from detectors import DETECTOR  # 检测器模块
+    from trainer.trainer import Trainer
     model_class = DETECTOR[config['model_name']]
     model = model_class(config)  # 实例化模型  这就是大型框架常见的“插件化”设计：
 
@@ -302,13 +313,13 @@ def main(args):
                     test_data_loaders=test_data_loaders,
                 )
         if best_metric is not None:
-            logger.info(f"===> Epoch[{epoch}] end with testing {metric_scoring}: {parse_metric_for_print(best_metric)}!")
-    logger.info("Stop Training on best Testing metric {}".format(parse_metric_for_print(best_metric))) 
+            logger.info(f"===> Epoch[{epoch}] end with test {metric_scoring}: {parse_metric_for_print(best_metric)}!")
+        if scheduler is not None and not config['SWA']:
+            scheduler.step()  # StepLR、余弦与线性调度器按已完成的 epoch 更新。
+    logger.info("Best test results over the scheduled evaluations {}".format(parse_metric_for_print(best_metric)))
     # update
     if 'svdd' in config['model_name']:
         model.update_R(epoch)
-    if scheduler is not None:
-        scheduler.step()
 
     # close the tensorboard writers
     for writer in trainer.writers.values():

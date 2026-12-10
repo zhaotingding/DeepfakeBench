@@ -8,7 +8,6 @@ sys.path.append(project_root_dir)
 
 import cv2
 import random
-import yaml
 import torch
 import numpy as np
 from copy import deepcopy
@@ -71,9 +70,10 @@ class LRLDataset(DeepfakeAbstractBaseDataset):
         # To tensor and normalize for fake and real images
         image_trans = self.normalize(self.to_tensor(image_trans))
         img_idct_trans = self.to_tensor(img_idct)
-        mask_trans = torch.from_numpy(mask_trans)
-        mask_trans = mask_trans.squeeze(2).permute(2, 0, 1)
-        mask_trans = torch.mean(mask_trans, dim=0, keepdim=True)
+        # RGB masks and LMDB masks can carry different trailing channel dimensions.
+        height, width = mask_trans.shape[:2]
+        mask_channels = torch.as_tensor(mask_trans, dtype=torch.float32).reshape(height, width, -1)
+        mask_trans = mask_channels.mean(dim=-1).unsqueeze(0)
         return image_trans, label, img_idct_trans, mask_trans
 
     def __len__(self):
@@ -112,18 +112,14 @@ class LRLDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    from path_config import project_path
-    with open(project_path('training/config/detector/lrl.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
-    with open(project_path('training/config/train_config.yaml'), 'r') as f:
-        config2 = yaml.safe_load(f)
+    from path_config import load_config
+
+    config = load_config("training/config/detector/lrl.yaml", "train")
     random.seed(config['manualSeed'])
     torch.manual_seed(config['manualSeed'])
     if config['cuda']:
         torch.cuda.manual_seed_all(config['manualSeed'])
-    config2['data_manner'] = 'lmdb'
-    config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'
-    config.update(config2)
+    config['data_manner'] = 'lmdb'
     train_set = LRLDataset(config=config, mode='train')
     train_data_loader = \
         torch.utils.data.DataLoader(

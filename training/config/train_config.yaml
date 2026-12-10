@@ -1,11 +1,14 @@
 mode: train
+train_dataset: [FaceForensics++]
+# Training-time evaluation uses the test splits and label map in test_config.yaml.
 lmdb: True
 dry_run: false
+# Includes rank 0's full scheduled evaluation while the other ranks wait.
+ddp_timeout_minutes: 180
 rgb_dir: 'rgb'
 lmdb_dir:  'lmdb'
-dataset_json_folder: 'config/dataset_json'
 SWA: False
-save_avg: True
+save_avg: True  # Keep the weights with the best same-evaluation mean across all target datasets.
 log_dir: ./logs/training/
 # label settings
 label_dict:

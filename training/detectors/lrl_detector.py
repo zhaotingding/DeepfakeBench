@@ -31,7 +31,6 @@ import os
 import datetime
 import logging
 import numpy as np
-import yaml
 from sklearn import metrics
 from typing import Union
 from collections import defaultdict
@@ -292,13 +291,10 @@ class RFAM(nn.Module):
 
 
 if __name__ == '__main__':
-    from path_config import project_path
+    from path_config import load_config
 
-    with open(project_path('training/config/detector/lrl.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
-    with open(project_path('training/config/train_config.yaml'), 'r') as f:
-        config2 = yaml.safe_load(f)
-    config.update(config2)
+    config = load_config("training/config/detector/lrl.yaml", "train")
+
     if config['manualSeed'] is None:
         config['manualSeed'] = random.randint(1, 10000)
     random.seed(config['manualSeed'])
@@ -307,7 +303,6 @@ if __name__ == '__main__':
         torch.cuda.manual_seed_all(config['manualSeed'])
     detector=LRLDetector(config=config).cuda()
     config['data_manner'] = 'lmdb'
-    config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'
     config['sample_size']=256
     config['with_mask']=True
     config['with_landmark']=True

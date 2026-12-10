@@ -41,7 +41,8 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.nn import DataParallel
 from torch.utils.tensorboard import SummaryWriter
-from imageio import imread
+from imageio.v2 import imread
+from path_config import project_path
 from torchvision import transforms
 from metrics.base_metrics_class import calculate_metrics_for_train
 from networks.xception import Block, SeparableConv2d
@@ -211,7 +212,7 @@ class PCATemplateMap(nn.Module):
 def get_templates():
     templates_list = []
     for i in range(10):
-        img = imread('./training/lib/component/MCT/template{:d}.png'.format(i))
+        img = imread(project_path(f'training/lib/component/MCT/template{i}.png'))
         templates_list.append(transforms.functional.to_tensor(img)[0:1,0:19,0:19])
     if torch.cuda.is_available():
         templates = torch.stack(templates_list).cuda()

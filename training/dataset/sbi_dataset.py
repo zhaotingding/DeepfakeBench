@@ -10,7 +10,6 @@ import sys
 sys.path.append('.')
 
 import cv2
-import yaml
 import torch
 import numpy as np
 from copy import deepcopy
@@ -121,9 +120,9 @@ class SBIDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    from path_config import project_path
-    with open(project_path('training/config/detector/sbi.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
+    from path_config import load_config
+
+    config = load_config("training/config/detector/sbi.yaml", "train")
     train_set = SBIDataset(config=config, mode='train')
     train_data_loader = \
         torch.utils.data.DataLoader(

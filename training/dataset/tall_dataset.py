@@ -9,7 +9,6 @@ from torch import nn
 
 sys.path.append('.')
 
-import yaml
 import numpy as np
 from copy import deepcopy
 import random
@@ -154,9 +153,9 @@ class TALLDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == "__main__":
-    from path_config import project_path
-    with open(project_path('training/config/detector/tall.yaml'), 'r') as f:
-        config = yaml.safe_load(f)
+    from path_config import load_config
+
+    config = load_config("training/config/detector/tall.yaml", "train")
     train_set = TALLDataset(
         config=config,
         mode='train',

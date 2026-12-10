@@ -17,3 +17,9 @@ from .pair_dataset import pairDataset
 from .sbi_dataset import SBIDataset
 from .lsda_dataset import LSDADataset
 from .tall_dataset import TALLDataset
+
+
+def prepare_testing_data(config):
+    """Compatibility entry for callers importing the loader from dataset."""
+    from train import prepare_testing_data as build_loaders
+    return build_loaders(config)

@@ -130,9 +130,9 @@ conda activate Research
 bash install.sh
 ```
 
-For an existing environment use `conda env update -n Research -f environment/environment.yml`. `install.sh` installs PyTorch 2.5.1 and torchvision 0.20.1 from the CUDA 12.4 index, followed by the [cross-platform Python requirements](environment/requirements.txt). Select the CPU wheel index with `TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu bash install.sh`. In a native Windows shell, the equivalent commands are `python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1` and `python -m pip install -r environment/requirements.txt`. Some optional detectors require additional backbone assets and dlib may need a C++ compiler.
+For an existing environment use `conda env update -n Research -f environment/environment.yml`. `install.sh` installs PyTorch 2.5.1 and torchvision 0.20.1 from the CUDA 12.4 index, followed by the [cross-platform Python requirements](environment/requirements.txt). Select the CPU wheel index with `TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu bash install.sh`. In a native Windows shell, the equivalent commands are `python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1` and `python -m pip install --build-constraint environment/build-constraints.txt -r environment/requirements.txt`. Some optional detectors require additional backbone assets and dlib may need a C++ compiler.
 
-To reproduce the tested Linux x86_64 Python 3.10 / CUDA 12.4 package versions, use `python -m pip install --extra-index-url https://download.pytorch.org/whl/cu124 -r environment/linux-cu124-py310.lock.txt` in the activated environment. With a matching wheelhouse use `python -m pip install --no-index --find-links /path/to/wheels -r environment/linux-cu124-py310.lock.txt`. Run `python -m pip check` to verify dependency consistency. Local configuration and index regressions run with `python -m unittest discover -s tests`.
+To reproduce the tested Linux x86_64 Python 3.10 / CUDA 12.4 package versions, use pip 25.3 or later and `python -m pip install --build-constraint environment/build-constraints.txt --extra-index-url https://download.pytorch.org/whl/cu124 -r environment/linux-cu124-py310.lock.txt` in the activated environment. The runtime uses a single headless OpenCV provider. The published imgaug wheel requires the GUI provider, so use the imgaug 0.4.0 source archive and include its setuptools and wheel build requirements in an offline wheelhouse. With those artifacts use `python -m pip install --build-constraint environment/build-constraints.txt --no-index --find-links /path/to/wheels -r environment/linux-cu124-py310.lock.txt`. Run `python -m pip check` to verify dependency consistency. For a dedicated Research environment previously installed with both OpenCV wheels, first uninstall `opencv-python`, `opencv-python-headless`, `torchtoolbox` and `imgaug`, then run the installation again. The headless wheel must reinstall the shared `cv2` files. Check `python -c "import cv2, clip, pkg_resources"` as well. Local configuration and index regressions run with `python -m unittest discover -s tests`.
 
 | Optional variable | Meaning and default |
 | --- | --- |
@@ -276,22 +276,13 @@ datasets
 Other datasets are similar to the above structure
 ```
 
-If you choose to store your datasets in a different folder, you may specified the `rgb_dir` or `lmdb_dir` in `training\test_config.yaml` and `training\train_config.yaml`.
-
-The downloaded json configurations should be arranged as:
-```
-preprocessing
-├── dataset_json
-|   ├── FaceForensics++.json
-```
-
-You may also store your configurations in a different folder by specifying the `dataset_json_folder` in `training\test_config.yaml` and `training\train_config.yaml`.
+Research reads `config/dataset_json/<dataset>.json`, `lmdb/` and `rgb/` under one data root. Set `DEEPFAKE_DATA_ROOT` in the environment on each machine. The default is this checkout's `datasets/`. The split definitions, annotated FFIW10K manifest and WildDeepfake import command are in the [Research data protocol](datasets/readme.md).
 
 ### 3. Preprocessing (optional)
 
 <a href="#top">[Back to top]</a>
 
-**❗️Note**: If you want to directly utilize the data, including frames, landmarks, masks, and more, that I have provided above, you can skip the pre-processing step. **However, you still need to run the rearrangement script to generate the JSON file** for each dataset for the unified data loading in the training and testing process.
+The published Bench LMDBs can be used with their matching JSON indexes. Index generation, training and standalone testing share `rearrange.output_file_path.default` in `preprocessing/config.yaml`. Set `DEEPFAKE_INDEX_ROOT` once to select a different index version on this machine, using an absolute path or a path relative to the data root.
 
 DeepfakeBench follows a sequential workflow for face detection, alignment, and cropping. The processed data, including face images, landmarks, and masks, are saved in separate folders for further analysis.
 
@@ -322,7 +313,15 @@ cd preprocessing
 
 python rearrange.py
 ```
-After running the above line, you will obtain the JSON files for each dataset in the `./preprocessing/dataset_json` folder. The rearranged structure organizes the data in a hierarchical manner, grouping videos based on their labels and data splits (*i.e.,* train, test, validation). Each video is represented as a dictionary entry containing relevant metadata, including file paths, labels, compression levels (if applicable), *etc*. 
+
+From the repository root, select an external test dataset with the same entry point:
+
+```sh
+python preprocessing/rearrange.py WildDeepfake
+python preprocessing/rearrange.py FFIW10K --manifest /path/to/authorized-face-annotations.csv
+```
+
+After running the above command, you will obtain the JSON files for each dataset in the `config/dataset_json` folder under the data root. The rearranged structure organizes the data in a hierarchical manner, grouping videos based on their labels and data splits (*i.e.,* train, test, validation). Each video is represented as a dictionary entry containing relevant metadata, including file paths, labels, compression levels (if applicable), *etc*.
 
 
 ### 5. Training (optional)
@@ -331,7 +330,7 @@ After running the above line, you will obtain the JSON files for each dataset in
 
 To run the training code, you should first download the pretrained weights for the corresponding **backbones** (These pre-trained weights are from ImageNet). You can download them from [Link](https://github.com/SCLBD/DeepfakeBench/releases/download/v1.0.0/pretrained.zip). After downloading, you need to put all the weights files into the folder `./training/pretrained`.
 
-Then, you should go to the `./training/config/detector/` folder and then Choose the detector to be trained. For instance, you can adjust the parameters in [`xception.yaml`](./training/config/detector/xception.yaml) to specify the parameters, *e.g.,* training and testing datasets, epoch, frame_num, *etc*.
+Then, you should go to the `./training/config/detector/` folder and then Choose the detector to be trained. For instance, you can adjust the parameters in [`xception.yaml`](./training/config/detector/xception.yaml) for detector and optimizer settings, epoch count and frame budget. Shared split defaults live in `training/config/train_config.yaml` and `training/config/test_config.yaml`.
 
 After setting the parameters, you can run with the following to train the Xception detector:
 
@@ -340,29 +339,38 @@ python training/train.py \
 --detector_path ./training/config/detector/xception.yaml
 ```
 
-You can also adjust the training and testing datasets using the command line, for example:
+By default, Research trains on the official FF++ c23 training split and evaluates the four
+test datasets in `training/config/test_config.yaml`. Pass `--test_dataset` to replace that list for a run.
+Each selected dataset has equal weight in the checkpoint score (`auc` for the supplied detectors).
+The best mean selects one set of weights in `test/avg/ckpt_best.pth` under the run directory.
+The matching `metric_dict_best.pickle` records the selected dataset names, their scores and the evaluation position.
+Report this as target-test-selected performance. See the [Research data protocol](datasets/readme.md).
 
-```
-python training/train.py \
---detector_path ./training/config/detector/xception.yaml  \
---train_dataset "FaceForensics++" \
---test_dataset "Celeb-DF-v1" "Celeb-DF-v2"
-```
-
-By default, the checkpoints and features will be saved during the training process. If you do not want to save them, run with the following:
+For example, select a checkpoint on the mean of two test datasets:
 
 ```
 python training/train.py \
 --detector_path ./training/config/detector/xception.yaml \
 --train_dataset "FaceForensics++" \
---test_dataset "Celeb-DF-v1" "Celeb-DF-v2" \
+--test_dataset "Celeb-DF-v2" "DFDC"
+```
+
+Checkpoint saving is enabled by default. The following example disables it for a diagnostic run.
+
+```
+python training/train.py \
+--detector_path ./training/config/detector/xception.yaml \
+--train_dataset "FaceForensics++" \
+--test_dataset "Celeb-DF-v2" "DFDC" "FFIW10K" "WildDeepfake" \
 --no-save_ckpt \
 --no-save_feat
 ```
 
-For **multi-gpus training** (DDP), please refer to [`train.sh`](./train.sh) file for details.
+UCF keeps the four FF++ manipulation subsets and their five method labels for its specific classifier. The shared FF++ default still applies to the other baseline detectors. Both evaluation commands accept `WDF` for `WildDeepfake`.
 
-To train other detectors using the code mentioned above, you can specify the config file accordingly. However, for the Face X-ray detector, an additional step is required before training. To save training time, a pickle file is generated to store the Top-N nearest images for each given image. To generate this file, you should run the [`generate_xray_nearest.py`](./training/dataset/generate_xray_nearest.py) file. Once the pickle file is created, you can train the Face X-ray detector using the same way above. If you want to check/use the files I have already generated, please refer to the [`link`](https://github.com/SCLBD/DeepfakeBench/releases/tag/v1.0.2).
+For **multi-GPU training** use the [DDP launcher](./train.sh). Rank 0 writes the run log and evaluates the selected datasets. Set `ddp_timeout_minutes` in `training/config/train_config.yaml` to cover the longest expected evaluation (default 180 minutes). Set `NPROC_PER_NODE` to the number of allocated GPUs and pass the usual training arguments. The launcher defaults to four processes and writes its background log to `my_output.log`.
+
+To train other detectors using the code mentioned above, you can specify the config file accordingly. However, for the Face X-ray detector, an additional step is required before training. To save training time, a pickle file is generated to store the Top-N nearest images for each given image. To generate this file, you should run the [`generate_xray_nearest.py`](./training/dataset/generate_xray_nearest.py) file. Once the pickle file is created, you can train the Face X-ray detector using the same way above. Build the training-only neighbor cache for this branch using the [data protocol](datasets/readme.md).
 
 
 ### 6. Evaluation
@@ -371,8 +379,7 @@ If you only want to evaluate the detectors to produce the results of the cross-d
 ```
 python3 training/test.py \
 --detector_path ./training/config/detector/xception.yaml \
---test_dataset "Celeb-DF-v1" "Celeb-DF-v2" "DFDCP" \
---weights_path ./training/weights/xception_best.pth
+--weights_path /path/to/run/test/avg/ckpt_best.pth
 ```
 **Note that we have provided the pre-trained weights for each detector (you can download them from the [`link`](https://github.com/SCLBD/DeepfakeBench/releases/tag/v1.0.1)).** Make sure to put these weights in the `./training/weights` folder.
 

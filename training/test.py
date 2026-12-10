@@ -26,7 +26,7 @@ import pickle
 from tqdm import tqdm
 from copy import deepcopy
 from PIL import Image as pil_image
-from metrics.utils import get_test_metrics
+from metrics.utils import average_test_metrics, get_test_metrics
 import torch
 import torch.nn as nn
 import torch.nn.parallel
@@ -35,13 +35,8 @@ import torch.nn.functional as F
 import torch.utils.data
 import torch.optim as optim
 
-from dataset.abstract_dataset import DeepfakeAbstractBaseDataset
-from dataset.ff_blend import FFBlendDataset
-from dataset.fwa_blend import FWABlendDataset
-from dataset.pair_dataset import pairDataset
+from train import prepare_testing_data
 
-from trainer.trainer import Trainer
-from detectors import DETECTOR
 from metrics.base_metrics_class import Recorder
 from collections import defaultdict
 
@@ -59,32 +54,6 @@ def init_seed(config):
         torch.cuda.manual_seed_all(config['manualSeed'])
 
 
-def prepare_testing_data(config):
-    def get_test_data_loader(config, test_name):
-        # update the config dictionary with the specific testing dataset
-        config = config.copy()  # create a copy of config to avoid altering the original one
-        config['test_dataset'] = test_name  # specify the current test dataset
-        test_set = DeepfakeAbstractBaseDataset(
-                config=config,
-                mode='test', 
-            )
-        test_data_loader = \
-            torch.utils.data.DataLoader(
-                dataset=test_set, 
-                batch_size=config['test_batchSize'],
-                shuffle=False, 
-                num_workers=int(config['workers']),
-                collate_fn=test_set.collate_fn,
-                drop_last=False
-            )
-        return test_data_loader
-
-    test_data_loaders = {}
-    for one_test_name in config['test_dataset']:
-        test_data_loaders[one_test_name] = get_test_data_loader(config, one_test_name)
-    return test_data_loaders
-
-
 def choose_metric(config):
     metric_scoring = config['metric_scoring']
     if metric_scoring not in ['eer', 'auc', 'acc', 'ap']:
@@ -92,29 +61,25 @@ def choose_metric(config):
     return metric_scoring
 
 
-def test_one_dataset(model, data_loader):
+def test_one_dataset(model, data_loader, *, collect_features=True):
     prediction_lists = []
     feature_lists = []
     label_lists = []
     for i, data_dict in tqdm(enumerate(data_loader), total=len(data_loader)):
-        # get data
-        data, label, mask, landmark = \
-        data_dict['image'], data_dict['label'], data_dict['mask'], data_dict['landmark']
-        label = torch.where(data_dict['label'] != 0, 1, 0)
-        # move data to GPU
-        data_dict['image'], data_dict['label'] = data.to(device), label.to(device)
-        if mask is not None:
-            data_dict['mask'] = mask.to(device)
-        if landmark is not None:
-            data_dict['landmark'] = landmark.to(device)
+        data_dict['label'] = torch.where(data_dict['label'] != 0, 1, 0)
+        for key, value in data_dict.items():
+            if torch.is_tensor(value):
+                data_dict[key] = value.to(device)
 
         # model forward without considering gradient computation
         predictions = inference(model, data_dict)
         label_lists += list(data_dict['label'].cpu().detach().numpy())
         prediction_lists += list(predictions['prob'].cpu().detach().numpy())
-        feature_lists += list(predictions['feat'].cpu().detach().numpy())
+        if collect_features:
+            feature_lists.extend(predictions['feat'].cpu().detach().numpy())
     
-    return np.array(prediction_lists), np.array(label_lists),np.array(feature_lists)
+    features = np.array(feature_lists) if collect_features else None
+    return np.array(prediction_lists), np.array(label_lists), features
     
 def test_epoch(model, test_data_loaders):
     # set model to eval mode
@@ -128,11 +93,13 @@ def test_epoch(model, test_data_loaders):
     for key in keys:
         data_dict = test_data_loaders[key].dataset.data_dict
         # compute loss for each dataset
-        predictions_nps, label_nps,feat_nps = test_one_dataset(model, test_data_loaders[key])
+        predictions_nps, label_nps, _ = test_one_dataset(model, test_data_loaders[key], collect_features=False)
         
         # compute metric for each dataset
         metric_one_dataset = get_test_metrics(y_pred=predictions_nps, y_true=label_nps,
-                                              img_names=data_dict['image'])
+                                              img_names=data_dict['image'], group_ids=data_dict.get('group'),
+                                              group_labels=test_data_loaders[key].dataset.group_labels,
+                                              dataset_name=key)
         metrics_all_datasets[key] = metric_one_dataset
         
         # info for each dataset
@@ -150,10 +117,7 @@ def inference(model, data_dict):
 
 def main(args):
     # parse options and load config
-    config = load_config(args.detector_path, 'test')
-    # If arguments are provided, they will overwrite the yaml settings
-    if args.test_dataset:
-        config['test_dataset'] = args.test_dataset
+    config = load_config(args.detector_path, 'test', test_datasets=args.test_dataset)
     weights_path = str(project_path(args.weights_path))
     config['weights_path'] = weights_path
     
@@ -168,14 +132,21 @@ def main(args):
     test_data_loaders = prepare_testing_data(config)
     
     # prepare the model (detector)
+    from detectors import DETECTOR
     model_class = DETECTOR[config['model_name']]
     model = model_class(config).to(device)
     ckpt = torch.load(weights_path, map_location=device)
+    # DistributedDataParallel checkpoints from Bench may carry the wrapper's prefix.
+    torch.nn.modules.utils.consume_prefix_in_state_dict_if_present(ckpt, 'module.')
     model.load_state_dict(ckpt, strict=True)
     print('===> Load checkpoint done!')
 
     # start testing
-    best_metric = test_epoch(model, test_data_loaders)
+    results = test_epoch(model, test_data_loaders)
+    if len(results) > 1:
+        metric = choose_metric(config)
+        mean = average_test_metrics(results, config['test_dataset'], metric)
+        print(f"Mean {metric} over {', '.join(results)}: {mean[metric]:.6f}")
     print('===> Test Done!')
 
 if __name__ == '__main__':

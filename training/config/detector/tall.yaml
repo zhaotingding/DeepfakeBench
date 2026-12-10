@@ -80,8 +80,6 @@ metric_scoring: auc   # metric for evaluation (auc, acc, eer, ap)
 cuda: true   # whether to use CUDA acceleration
 cudnn: true   # whether to use CuDNN for convolution operations
 
-dataset_json_folder: 'datasets/dataset_json'
-rgb_dir: 'datasets/rgb'
 label_dict:
   # DFD
   DFD_fake: 1

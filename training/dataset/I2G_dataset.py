@@ -5,13 +5,11 @@
 # 3rd party softwares' licenses are noticed at https://github.com/mapooon/SelfBlendedImages/blob/master/LICENSE
 import logging
 import os
-from path_config import project_path
-import pickle
+from .generate_xray_nearest import load_training_landmarks
 
 import cv2
 import numpy as np
 import scipy as sp
-import yaml
 from skimage.measure import label, regionprops
 import random
 from PIL import Image
@@ -120,15 +118,7 @@ class I2GDataset(DeepfakeAbstractBaseDataset):
         self.init_nearest()
 
     def init_nearest(self):
-        if os.path.exists('training/lib/nearest_face_info.pkl'):
-            with open(project_path('training/lib/nearest_face_info.pkl'), 'rb') as f:
-                face_info = pickle.load(f)
-        self.face_info = face_info
-        # Check if the dictionary has already been created
-        if os.path.exists('training/lib/landmark_dict_ffall.pkl'):
-            with open(project_path('training/lib/landmark_dict_ffall.pkl'), 'rb') as f:
-                landmark_dict = pickle.load(f)
-        self.landmark_dict = landmark_dict
+        self.face_info, self.landmark_dict = load_training_landmarks(self.config)
 
     def reorder_landmark(self, landmark):
         landmark = landmark.copy()  # 创建landmark的副本
@@ -371,15 +361,11 @@ class I2GDataset(DeepfakeAbstractBaseDataset):
 
 
 if __name__ == '__main__':
-    detector_path = r"./training/config/detector/xception.yaml"
+    from path_config import load_config
+
+    config = load_config("training/config/detector/xception.yaml", "train")
     # weights_path = "./ckpts/xception/CDFv2/tb_v1/ov.pth"
-    with open(detector_path, 'r') as f:
-        config = yaml.safe_load(f)
-    with open(project_path('training/config/train_config.yaml'), 'r') as f:
-        config2 = yaml.safe_load(f)
-    config2['data_manner'] = 'lmdb'
-    config['dataset_json_folder'] = 'preprocessing/dataset_json_v3'
-    config.update(config2)
+    config['data_manner'] = 'lmdb'
     dataset = I2GDataset(config=config)
     batch_size = 2
     dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True,collate_fn=dataset.collate_fn)

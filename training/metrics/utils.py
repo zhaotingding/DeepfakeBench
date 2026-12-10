@@ -6,7 +6,7 @@ def parse_metric_for_print(metric_dict):
     if metric_dict is None:
         return "\n"
     str = "\n"
-    str += "================================ Each dataset best metric ================================ \n"
+    str += "================================ Individual dataset bests across evaluations ================================ \n"
     for key, value in metric_dict.items():
         if key != 'avg':
             str= str+ f"| {key}: "
@@ -15,7 +15,7 @@ def parse_metric_for_print(metric_dict):
             str= str+ "| \n"
         else:
             str += "============================================================================================= \n"
-            str += "================================== Average best metric ====================================== \n"
+            str += "================================== Best test mean and scores from that evaluation ====================================== \n"
             avg_dict = value
             for avg_key, avg_value in avg_dict.items():
                 if avg_key == 'dataset_dict':
@@ -27,47 +27,22 @@ def parse_metric_for_print(metric_dict):
     return str
 
 
-def get_test_metrics(y_pred, y_true, img_names):
-    def get_video_metrics(image, pred, label):
-        result_dict = {}
-        new_label = []
-        new_pred = []
-        # print(image[0])
-        # print(pred.shape)
-        # print(label.shape)
-        for item in np.transpose(np.stack((image, pred, label)), (1, 0)):
-
-            s = item[0]
-            if '\\' in s:
-                parts = s.split('\\')
-            else:
-                parts = s.split('/')
-            a = parts[-2]
-            b = parts[-1]
-
-            if a not in result_dict:
-                result_dict[a] = []
-
-            result_dict[a].append(item)
-        image_arr = list(result_dict.values())
-
-        for video in image_arr:
-            pred_sum = 0
-            label_sum = 0
-            leng = 0
-            for frame in video:
-                pred_sum += float(frame[1])
-                label_sum += int(frame[2])
-                leng += 1
-            new_pred.append(pred_sum / leng)
-            new_label.append(int(label_sum / leng))
-        fpr, tpr, thresholds = metrics.roc_curve(new_label, new_pred)
-        v_auc = metrics.auc(fpr, tpr)
-        fnr = 1 - tpr
-        v_eer = fpr[np.nanargmin(np.absolute((fnr - fpr)))]
-        return v_auc, v_eer
+def average_test_metrics(per_dataset, targets, selection_metric):
+    """Equal weight per dataset at one evaluation point, with scores from that same model."""
+    if not targets or len(targets) != len(set(targets)) or set(per_dataset) != set(targets):
+        raise ValueError(f"Incomplete test average: expected {list(targets)}, got {list(per_dataset)}.")
+    scores = {name: float(per_dataset[name][selection_metric]) for name in targets}
+    if not all(np.isfinite(value) for value in scores.values()):
+        raise ValueError(f"Non-finite {selection_metric} in test average: {scores}")
+    # Only combine quantities present at the same aggregation level in every domain.
+    mean = {metric: float(np.mean([per_dataset[name][metric] for name in targets]))
+            for metric in ('auc', 'acc', 'eer', 'ap', 'video_auc', 'sequence_auc')
+            if all(metric in per_dataset[name] for name in targets)}
+    mean['dataset_dict'] = scores
+    return mean
 
 
+def get_test_metrics(y_pred, y_true, img_names, group_ids=None, group_labels=None, dataset_name=None):
     y_pred = y_pred.squeeze()
     # For UCF, where labels for different manipulations are not consistent.
     y_true[y_true >= 1] = 1
@@ -83,11 +58,25 @@ def get_test_metrics(y_pred, y_true, img_names):
     prediction_class = (y_pred > 0.5).astype(int)
     correct = (prediction_class == np.clip(y_true, a_min=0, a_max=1)).sum().item()
     acc = correct / len(prediction_class)
-    if type(img_names[0]) is not list:
-        # calculate video-level auc for the frame-level methods.
-        v_auc, _ = get_video_metrics(img_names, y_pred, y_true)
+    if group_ids is None and not isinstance(img_names[0], list):
+        # Backwards-compatible grouping for callers that only supply image paths.
+        group_ids = [name.replace(chr(92), '/').split('/')[-2] for name in img_names]
+    if group_ids is None:
+        v_auc = auc
     else:
-        # video-level methods
-        v_auc=auc
+        if len(group_ids) != len(y_true):
+            raise ValueError("Each prediction needs one evaluation group.")
+        grouped = {}
+        for group, score, truth in zip(group_ids, y_pred, y_true):
+            values = grouped.setdefault(group, [0.0, 0, 0])
+            values[0] += float(score)
+            values[1] += int(truth)
+            values[2] += 1
+        scores = [total / count for total, _, count in grouped.values()]
+        truths = [group_labels[group] if group_labels is not None else int(total / count)
+                  for group, (_, total, count) in grouped.items()]
+        fpr, tpr, _ = metrics.roc_curve(truths, scores)
+        v_auc = metrics.auc(fpr, tpr)
 
-    return {'acc': acc, 'auc': auc, 'eer': eer, 'ap': ap, 'pred': y_pred, 'video_auc': v_auc, 'label': y_true}
+    group_metric = 'sequence_auc' if dataset_name == 'WildDeepfake' else 'video_auc'
+    return {'acc': acc, 'auc': auc, 'eer': eer, 'ap': ap, 'pred': y_pred, group_metric: v_auc, 'label': y_true}
