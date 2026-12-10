@@ -5,3 +5,14 @@
 *.pth
 *.pt
 *.dat
+
+# Local data, model assets, outputs, and environments
+/datasets/*
+!/datasets/readme.md
+/training/pretrained/*
+!/training/pretrained/readme.md
+/logs/
+/my_output.log
+/preprocessing/logs/*.log
+/.conda/
+/.venv/

@@ -1,6 +1,6 @@
 # DeepfakeBench: A Comprehensive Benchmark of Deepfake Detection (NeurIPS 2023 D&B)
 
-[![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-brightgreen.svg)](https://creativecommons.org/licenses/by-nc/4.0/) ![Release .10](https://img.shields.io/badge/Release-1.0-brightgreen) ![PyTorch](https://img.shields.io/badge/PyTorch-1.11-brightgreen) ![Python](https://img.shields.io/badge/Python-3.7.2-brightgreen)
+[![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-brightgreen.svg)](https://creativecommons.org/licenses/by-nc/4.0/) ![Release .10](https://img.shields.io/badge/Release-1.0-brightgreen) ![PyTorch](https://img.shields.io/badge/PyTorch-2.5.1-brightgreen) ![Python](https://img.shields.io/badge/Python-3.10-brightgreen)
 
 <b> Authors: <a href='https://yzy-stack.github.io/'>Zhiyuan Yan</a>, <a href='https://yzhang2016.github.io/'>Yong Zhang</a>, Xinhang Yuan, <a href='https://cse.buffalo.edu/~siweilyu/'>Siwei Lyu</a>, <a href='https://sites.google.com/site/baoyuanwu2015/'>Baoyuan Wu* </a>  </b>
 
@@ -119,24 +119,35 @@ The implementation of more detection methods, as well as their evaluations, are 
 
 ## ⏳ Quick Start
 
-### 1. Installation
-(option 1) You can run the following script to configure the necessary environment:
+### 1. Research environment
 
-```
-git clone git@github.com:SCLBD/DeepfakeBench.git
-cd DeepfakeBench
-conda create -n DeepfakeBench python=3.7.2
-conda activate DeepfakeBench
-sh install.sh
+Create the Python environment outside the checkout. The lightweight environment supports configuration and external test index preparation on TK-1. Activation disables Python user-site packages so other projects cannot supply dependencies implicitly. Install the training stack on the machine that will run detectors.
+
+```sh
+conda env create -f environment/environment.yml
+conda activate Research
+# Full runtime on the training machine
+bash install.sh
 ```
 
-(option 2) You can also utilize the supplied [`Dockerfile`](./Dockerfile) to set up the entire environment using Docker. This will allow you to execute all the codes in the benchmark without encountering any environment-related problems. Simply run the following commands to enter the Docker environment.
+For an existing environment use `conda env update -n Research -f environment/environment.yml`. `install.sh` installs PyTorch 2.5.1 and torchvision 0.20.1 from the CUDA 12.4 index, followed by the [cross-platform Python requirements](environment/requirements.txt). Select the CPU wheel index with `TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu bash install.sh`. In a native Windows shell, the equivalent commands are `python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchvision==0.20.1` and `python -m pip install -r environment/requirements.txt`. Some optional detectors require additional backbone assets and dlib may need a C++ compiler.
 
+To reproduce the tested Linux x86_64 Python 3.10 / CUDA 12.4 package versions, use `python -m pip install --extra-index-url https://download.pytorch.org/whl/cu124 -r environment/linux-cu124-py310.lock.txt` in the activated environment. With a matching wheelhouse use `python -m pip install --no-index --find-links /path/to/wheels -r environment/linux-cu124-py310.lock.txt`. Run `python -m pip check` to verify dependency consistency. Local configuration and index regressions run with `python -m unittest discover -s tests`.
+
+| Optional variable | Meaning and default |
+| --- | --- |
+| `DEEPFAKE_DATA_ROOT` | Base directory containing `config/dataset_json`, `lmdb` and `rgb`. Defaults to `datasets/` in this checkout. |
+| `DEEPFAKE_PRETRAINED_ROOT` | Directory for packaged local backbone weights. Defaults to `training/pretrained/`. |
+| `DEEPFAKE_OUTPUT_ROOT` | Base for a relative `log_dir` such as `logs/training/`. Defaults to the checkout. |
+
+Set machine-specific values in the Conda environment, for example `conda env config vars set -n Research DEEPFAKE_DATA_ROOT=/path/to/bench-data`, then reactivate it. Detector YAML and CLI checkpoint paths accept absolute paths or paths relative to the checkout. See the [Research evaluation and data preparation guide](datasets/readme.md).
+
+The Docker recipe installs the same Python requirements. Mount code and data separately.
+
+```sh
+docker build -t deepfakebench-research .
+docker run --rm -it --gpus all -v "$PWD:/app" -v /path/to/bench-data:/data:ro -e DEEPFAKE_DATA_ROOT=/data deepfakebench-research bash
 ```
-docker build -t DeepfakeBench .
-docker run --gpus all -itd -v /path/to/this/repository:/app/ --shm-size 64G DeepfakeBench
-```
-Note we used Docker version `19.03.14` in our setup. We highly recommend using this version for consistency, but later versions of Docker may also be compatible.
 
 ### 2. Download Data
 

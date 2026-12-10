@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
-cd -- "$(dirname -- "$0")" || exit 1
-nohup python3 -m torch.distributed.launch --nproc_per_node=4 training/train.py --detector_path ./training/config/detector/sbi.yaml --no-save_ckpt --no-save_feat --ddp > my_output.log 2>&1 &
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+nohup python -m torch.distributed.run --standalone --nproc_per_node="${NPROC_PER_NODE:-4}" \
+    training/train.py --ddp "$@" > my_output.log 2>&1 &

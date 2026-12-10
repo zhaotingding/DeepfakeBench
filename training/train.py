@@ -4,6 +4,7 @@
 # description: training code.
 
 import argparse
+import os
 
 # 命令行参数解析器，用于接收训练相关配置
 parser = argparse.ArgumentParser(description='Process some paths.')
@@ -16,12 +17,11 @@ parser.add_argument("--test_dataset", nargs="+")
 parser.add_argument('--no-save_ckpt', dest='save_ckpt', action='store_false', default=True)  # 是否保存模型检查点 默认保存
 parser.add_argument('--no-save_feat', dest='save_feat', action='store_false', default=True)  # 是否保存特征 输入--no-save_feat 不保存
 parser.add_argument("--ddp", action='store_true', default=False)  # 是否启用分布式数据并行
-parser.add_argument('--local_rank', type=int, default=0)  # 分布式训练中的本地进程编号，设备编号
+parser.add_argument('--local-rank', '--local_rank', dest='local_rank', type=int, default=int(os.environ.get('LOCAL_RANK', '0')))  # 分布式训练中的本地进程编号，设备编号
 parser.add_argument('--task_target', type=str, default="", help='specify the target of current training task')
 if __name__ == '__main__':
     args = parser.parse_args()
 
-import os
 from path_config import load_config
 
 from os.path import join

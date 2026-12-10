@@ -1,0 +1,9 @@
+name: Research
+channels:
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - pyyaml=6.0.2
+variables:
+  PYTHONNOUSERSITE: '1'
